@@ -1,5 +1,5 @@
 set -e
-export DISPLAY=:0 PYTHONPATH=/opt LANGUAGE=ko # Chrome은 리눅스에서 --lang 대신 LANGUAGE를 본다
+export DISPLAY=:0 PYTHONPATH=/opt LANG=ko_KR.UTF-8 LANGUAGE=ko # 쿠팡 화면을 한국어로 받는다. LANG이 비면 LANGUAGE도 무시된다
 Xvfb :0 -screen 0 1280x860x24 -nolisten tcp &
 until [ -S /tmp/.X11-unix/X0 ]; do sleep 0.2; done
 x11vnc -localhost -rfbport 5900 -forever -shared -nopw -quiet 2>/dev/null &

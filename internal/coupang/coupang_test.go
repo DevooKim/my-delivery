@@ -67,7 +67,7 @@ func TestOrder(t *testing.T) {
 	ms := func(s string) int64 { at, _ := time.Parse(time.RFC3339, s); return at.UnixMilli() }
 	b.answers = []string{"이동 중", "null", fmt.Sprintf(`{"boxes":[
 		{"invoice":"10000000000001","courier":"로켓배송","message":"오늘 15~23시 도착 예정","promise":%d,"delivered":0,
-		 "events":[{"processAt":%d,"location":"송파1","activity":"배송출발"},{"processAt":%d,"location":"송파1","activity":"캠프도착"}]},
+		 "events":[{"processAt":%d,"location":"송파1","activity":"Out for delivery","activityCode":"510"},{"processAt":%d,"location":"송파1","activity":"캠프도착"}]},
 		{"invoice":"500000000001","courier":"CJ 대한통운","message":"12/30(수) 도착","promise":0,"delivered":%d,"events":[]},
 		{"invoice":"","courier":"로켓배송","message":"","promise":0,"delivered":0,"events":[]}]}`,
 		ms("2026-12-31T23:59:59+09:00"), ms("2026-12-31T14:30:00+09:00"), ms("2026-12-31T11:59:00+09:00"), ms("2026-12-30T10:00:00+09:00"))}

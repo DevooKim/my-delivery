@@ -169,8 +169,8 @@ type page struct {
 		Invoice, Courier, Message string
 		Promise, Delivered        int64
 		Events                    []struct {
-			ProcessAt          int64
-			Location, Activity string
+			ProcessAt                        int64
+			Location, Activity, ActivityCode string
 		}
 	}
 }
@@ -193,10 +193,10 @@ func (p *page) boxes() (boxes []Box, err error) {
 		done := false
 		for _, e := range b.Events {
 			code := "IN_TRANSIT" // 집하, 캠프도착처럼 중간에 남는 기록
-			switch e.Activity {
-			case "배송출발":
+			switch {
+			case e.Activity == "배송출발" || e.ActivityCode == "510":
 				code = "OUT_FOR_DELIVERY"
-			case "배송완료":
+			case e.Activity == "배송완료":
 				code, done = "DELIVERED", true
 			}
 			box.Events = append(box.Events, track.Event{Code: code, Name: e.Activity, Text: e.Activity, Place: e.Location, At: at(e.ProcessAt)})
