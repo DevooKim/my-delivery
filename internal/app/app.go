@@ -6,14 +6,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/DevooKim/my-delivery/internal/aliexpress"
+	"github.com/DevooKim/my-delivery/internal/browser"
 	"github.com/DevooKim/my-delivery/internal/coupang"
 	"github.com/DevooKim/my-delivery/internal/mail"
 	"github.com/DevooKim/my-delivery/internal/push"
@@ -23,6 +27,7 @@ import (
 
 const (
 	every  = 10 * time.Minute    // 배송 중인 송장을 다시 조회하는 간격
+	ali    = time.Hour           // 알리 화면을 다시 여는 간격
 	keep   = 30 * 24 * time.Hour // 이 동안 소식이 없으면 목록에서 지운다
 	unsent = 14 * 24 * time.Hour // 주문만 알고 송장번호를 넣지 않은 배송은 이만큼만 둔다
 )
@@ -33,13 +38,16 @@ type App struct {
 	Push   *push.Client
 	Static fs.FS
 
-	// 쿠팡 주문에 든 묶음을 읽는다. 로그인해 둔 브라우저가 없으면 nil이다
+	// 로그인해 둔 브라우저로 주문 화면을 읽는다. 브라우저가 없으면 nil이다
 	Coupang    func(ctx context.Context, order string) ([]coupang.Box, error)
+	AliExpress func(ctx context.Context, orders []string) (map[string]aliexpress.Order, error)
 	BrowserURL string // 그 브라우저를 사람이 여는 주소
 
 	mu    sync.Mutex
 	boxes []*mailbox
-	stuck bool // 사람이 쿠팡 브라우저를 봐야 한다
+	stuck []string // 사람이 다시 로그인해야 하는 쇼핑몰
+
+	aliRead time.Time // 알리 화면을 마지막으로 잘 읽은 때. refresh만 쓴다
 }
 
 // mailbox는 화면에 보일 메일 계정의 상태다.
@@ -101,16 +109,26 @@ func (a *App) register(ctx context.Context, p mail.Parcel) {
 	if p.Carrier == track.Overseas && a.Track.Ship24 == nil {
 		return // 영영 "출발 전"으로 남을 배송은 올리지 않는다
 	}
-	known, named := false, true
-	a.Store.View(func(s *store.State) {
-		if d := s.Find(p.Number); d != nil {
-			known, named = true, d.Shop != p.Shop || !fuller(p.Item, d.Item, d.Shop)
+	known, rename, joined := false, false, false
+	look := func(s *store.State) (d, of *store.Delivery) {
+		if p.Order != "" {
+			of = s.Find(p.Order)
 		}
-	})
-	if !named {
+		if d = s.Find(p.Number); d != nil {
+			known, rename = true, d.Shop == p.Shop && fuller(p.Item, d.Item, d.Shop)
+			joined = of != nil && of != d && waiting(of)
+		}
+		return d, of
+	}
+	a.Store.View(func(s *store.State) { look(s) })
+	if rename || joined {
 		a.Store.Update(func(s *store.State) {
-			if d := s.Find(p.Number); d != nil {
+			d, of := look(s)
+			if rename {
 				d.Item = p.Item
+			}
+			if joined {
+				join(s, d, of)
 			}
 		})
 	}
@@ -157,6 +175,30 @@ func fuller(name, than, shop string) bool {
 	return len(name) > len(than) && strings.HasPrefix(name, than) && !strings.Contains(name, " 외 ")
 }
 
+// waiting은 한국에서 조회할 송장번호를 아직 모르는 배송인지 본다. 쿠팡이 직접 배달하면 송장번호가 필요 없다.
+func waiting(d *store.Delivery) bool {
+	return d.Carrier == "" && d.By.IsZero() || d.Carrier == track.Overseas
+}
+
+// join은 송장번호가 같은 주문 of를 box와 한 배송으로 합친다. 쇼핑몰이나 배대지가 여러 주문을 한 상자에 담아 보낸 것이다.
+func join(s *store.State, box, of *store.Delivery) {
+	if box.Items == nil {
+		box.Items = []string{box.Item}
+	}
+	box.Items, box.With = append(box.Items, of.Item), append(box.With, cmp.Or(of.Order, of.Number))
+	more := len(box.Items) - 1
+	for _, item := range box.Items { // 주문 하나에도 "외 2개"가 붙어 있을 수 있다
+		if m := others.FindStringSubmatch(item); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			more += n
+		}
+	}
+	box.Item = fmt.Sprintf("%s 외 %d개", others.ReplaceAllString(box.Items[0], ""), more)
+	s.Deliveries = slices.DeleteFunc(s.Deliveries, func(d *store.Delivery) bool { return d == of })
+}
+
+var others = regexp.MustCompile(` 외 (\d+)개$`)
+
 // forwarded는 배대지가 한국으로 보낸 해외 배송을 찾는다. 후보가 둘이면 어느 것인지 알 수 없어 nil이다.
 func forwarded(s *store.State) (found *store.Delivery) {
 	for _, d := range s.Deliveries {
@@ -173,6 +215,7 @@ func forwarded(s *store.State) (found *store.Delivery) {
 // resume은 새 송장 d가 of의 상품과 주문을 이어받게 한다.
 func resume(d, of *store.Delivery) {
 	d.Order, d.Item, d.Shop, d.Subject, d.Depot, d.Steps[0] = of.Order, of.Item, of.Shop, of.Subject, of.Depot, of.Steps[0]
+	d.Items, d.With = of.Items, of.With
 	if of.Carrier == track.Overseas { // 배대지에 닿았다는 기록보다 한국 송장이 먼저 나왔다
 		d.Order, d.Depot = of.Number, true
 	}
@@ -186,14 +229,7 @@ func (a *App) coupang(ctx context.Context, d *store.Delivery) {
 	if a.Coupang != nil {
 		var err error
 		boxes, err = a.Coupang(ctx, order)
-		stuck := errors.Is(err, coupang.ErrStuck)
-		a.mu.Lock()
-		again := stuck && a.stuck
-		a.stuck = stuck
-		a.mu.Unlock()
-		if err != nil && !again {
-			log.Print(err)
-		}
+		a.seen("쿠팡", err)
 	}
 	if nth = max(nth-1, 0); nth >= len(boxes) {
 		promised(d, time.Now())
@@ -213,6 +249,64 @@ func (a *App) coupang(ctx context.Context, d *store.Delivery) {
 		d.By = box.Promise
 	}
 	d.Due, d.Slot, d.Checked = d.By.In(store.KST).Format(time.DateOnly), slot, time.Now()
+}
+
+// seen은 쇼핑몰 화면을 읽은 결과를 기억한다. 로그인이 풀린 동안 같은 말을 되풀이해 적지 않는다.
+func (a *App) seen(shop string, err error) {
+	stuck := errors.Is(err, browser.ErrStuck)
+	a.mu.Lock()
+	i := slices.Index(a.stuck, shop)
+	if stuck && i < 0 {
+		a.stuck = append(a.stuck, shop)
+	} else if !stuck && i >= 0 {
+		a.stuck = slices.Delete(a.stuck, i, i+1)
+	}
+	a.mu.Unlock()
+	if err != nil && !(stuck && i >= 0) {
+		log.Printf("%s: %v", shop, err)
+	}
+}
+
+// aliexpress는 알리 주문의 송장번호와 도착 예정일을 채운다. 송장번호가 같은 주문은 한 배송으로 합친다.
+func (a *App) aliexpress(ctx context.Context) {
+	if a.AliExpress == nil || time.Since(a.aliRead) < ali {
+		return
+	}
+	var ids []string
+	a.Store.View(func(s *store.State) {
+		for _, d := range s.Deliveries {
+			if d.Shop == "AliExpress" && d.Order != "" && d.Stage < store.Delivered {
+				ids = append(ids, d.Order)
+			}
+		}
+	})
+	var orders map[string]aliexpress.Order
+	var err error
+	if len(ids) > 0 {
+		orders, err = a.AliExpress(ctx, ids)
+	}
+	a.seen("AliExpress", err) // 볼 주문이 없으면 로그인하라고 하지 않는다
+	if err != nil || len(ids) == 0 {
+		return
+	}
+	a.aliRead = time.Now()
+	a.Store.Update(func(s *store.State) {
+		for _, id := range ids {
+			d, o := s.Find(id), orders[id]
+			if d == nil {
+				continue
+			}
+			if o.Waybill != "" && waiting(d) {
+				if box := s.Find(o.Waybill); box != nil {
+					join(s, box, d)
+					d = box
+				} else {
+					d.Number, d.Carrier, d.Courier = o.Waybill, "cn.cainiao.global", "알리 국제배송"
+				}
+			}
+			d.Eta, d.Ride = cmp.Or(o.Eta, d.Eta), cmp.Or(o.Ride, d.Ride)
+		}
+	})
 }
 
 // promised는 주문 화면을 볼 수 없을 때 도착 약속으로 단계를 짐작한다. 약속한 날에는 배달 중, 약속한 때가 지나면 도착이다.
@@ -248,6 +342,7 @@ func (a *App) lookup(ctx context.Context, d *store.Delivery) bool {
 }
 
 func (a *App) refresh(ctx context.Context) {
+	a.aliexpress(ctx)
 	var active []store.Delivery
 	expired := false
 	old := func(d *store.Delivery) bool {
@@ -269,9 +364,7 @@ func (a *App) refresh(ctx context.Context) {
 		a.Store.Update(func(s *store.State) { s.Deliveries = slices.DeleteFunc(s.Deliveries, old) })
 	}
 	if !slices.ContainsFunc(active, func(d store.Delivery) bool { return d.Carrier == "" && !d.By.IsZero() }) {
-		a.mu.Lock()
-		a.stuck = false // 볼 주문이 없으면 브라우저를 보라고 하지 않는다
-		a.mu.Unlock()
+		a.seen("쿠팡", nil) // 볼 주문이 없으면 로그인하라고 하지 않는다
 	}
 	for _, d := range active {
 		was := d
@@ -279,8 +372,9 @@ func (a *App) refresh(ctx context.Context) {
 			continue
 		}
 		a.Store.Update(func(s *store.State) {
-			// 조회하는 사이에 사람이 송장번호를 채웠으면 그대로 둔다
+			// 조회하는 사이에 사람이 송장번호를 채웠으면 그대로 둔다. 다른 주문이 합쳐졌으면 그 상품을 남긴다
 			if saved := s.Find(was.Number); saved != nil && saved.Number == was.Number {
+				d.Item, d.Items, d.With = saved.Item, saved.Items, saved.With
 				*saved = d
 			}
 		})

@@ -197,10 +197,13 @@ func Apply(d *store.Delivery, events []Event) {
 // 일요일에 배달하지 않는 택배사. CJ대한통운, 한진, 롯데는 2026년부터 모두 주 7일 배송이다.
 var restsOnSunday = map[string]bool{"kr.epost": true, "kr.logen": true, "kr.kdexp": true, "kr.daesin": true}
 
-// due는 보통 집화 다음 날 도착한다고 보고 도착 예정일을 추정한다. 국제배송은 어림할 수 없어 비워 둔다.
+// due는 보통 집화 다음 날 도착한다고 보고 도착 예정일을 추정한다. 국제배송은 쇼핑몰이 알려 준 날만 믿는다.
 func due(d *store.Delivery) string {
-	if d.Stage >= store.OutForDelivery || !strings.HasPrefix(d.Carrier, "kr.") {
+	if d.Stage >= store.OutForDelivery {
 		return ""
+	}
+	if !strings.HasPrefix(d.Carrier, "kr.") {
+		return d.Eta
 	}
 	for _, s := range d.Steps[store.PickedUp:store.OutForDelivery] {
 		if s == nil {

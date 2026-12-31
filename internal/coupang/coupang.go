@@ -5,19 +5,14 @@ import (
 	"cmp"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"golang.org/x/net/websocket"
-
+	"github.com/DevooKim/my-delivery/internal/browser"
 	"github.com/DevooKim/my-delivery/internal/store"
 	"github.com/DevooKim/my-delivery/internal/track"
 )
@@ -26,9 +21,6 @@ const (
 	every = 30 * time.Minute // 같은 주문 화면을 다시 여는 간격
 	retry = 10 * time.Minute // 막혔을 때 다시 확인하는 간격
 )
-
-// ErrStuck은 로그인이 풀렸거나 쿠팡이 막아서 사람이 브라우저를 봐야 한다는 뜻이다.
-var ErrStuck = errors.New("쿠팡 브라우저에 로그인이 풀렸거나 쿠팡이 막았다")
 
 // Box는 한 주문에서 함께 오는 묶음이다. 순서는 주문 화면과 같다.
 type Box struct {
@@ -62,10 +54,10 @@ func (c *Client) Order(ctx context.Context, id string) ([]Box, error) {
 		return v.boxes, v.err
 	}
 	if time.Since(c.stuck) < retry {
-		return nil, ErrStuck
+		return nil, browser.ErrStuck
 	}
 	boxes, err := c.read(ctx, id)
-	if errors.Is(err, ErrStuck) {
+	if errors.Is(err, browser.ErrStuck) {
 		c.stuck = time.Now()
 		return nil, err
 	}
@@ -79,91 +71,17 @@ func (c *Client) Order(ctx context.Context, id string) ([]Box, error) {
 //go:embed order.js
 var script string
 
-// read는 새 탭에서 주문 화면을 열어 order.js의 결과를 받고 탭을 닫는다.
 func (c *Client) read(ctx context.Context, id string) ([]Box, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	browser, err := url.Parse(c.URL)
+	var page page
+	err := browser.Read(ctx, c.URL, "https://mc.coupang.com/ssr/desktop/order/"+id, fmt.Sprintf("%s(%q)", strings.TrimSpace(script), id), &page)
 	if err != nil {
 		return nil, err
 	}
-	var tab struct{ ID string }
-	call := func(ctx context.Context, method, path string) error {
-		req, err := http.NewRequestWithContext(ctx, method, c.URL+path, nil)
-		if err != nil {
-			return err
-		}
-		req.Host = "localhost" // Chrome은 IP나 localhost가 아닌 이름으로 부르면 거절한다
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer res.Body.Close()
-		if method == http.MethodPut {
-			return json.NewDecoder(res.Body).Decode(&tab)
-		}
-		return nil
-	}
-	if err := call(ctx, http.MethodPut, "/json/new?"+url.QueryEscape("https://mc.coupang.com/ssr/desktop/order/"+id)); err != nil {
-		return nil, err
-	}
-	defer call(context.WithoutCancel(ctx), http.MethodGet, "/json/close/"+tab.ID)
-
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", browser.Host)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	deadline, _ := ctx.Deadline()
-	conn.SetDeadline(deadline)
-	config, err := websocket.NewConfig("ws://localhost/devtools/page/"+tab.ID, "http://localhost")
-	if err != nil {
-		return nil, err
-	}
-	ws, err := websocket.NewClient(config, conn)
-	if err != nil {
-		return nil, err
-	}
-	for try := 1; ; try++ {
-		page, err := evaluate(ws, try, fmt.Sprintf("%s(%q)", strings.TrimSpace(script), id))
-		if err != nil {
-			return nil, err
-		}
-		if page != nil {
-			return page.boxes()
-		}
-		select {
-		case <-ctx.Done():
-			return nil, errors.New("쿠팡 화면이 열리지 않는다")
-		case <-time.After(time.Second):
-		}
-	}
-}
-
-// evaluate는 화면이 아직 열리는 중이면 nil을 준다. 이동하는 사이에 부르면 Chrome이 오류를 주는데, 그것도 같은 뜻이다.
-func evaluate(ws *websocket.Conn, id int, js string) (*page, error) {
-	err := websocket.JSON.Send(ws, map[string]any{"id": id, "method": "Runtime.evaluate",
-		"params": map[string]any{"expression": js, "awaitPromise": true, "returnByValue": true}})
-	if err != nil {
-		return nil, err
-	}
-	for {
-		var reply struct {
-			ID     int
-			Result struct{ Result struct{ Value *page } }
-		}
-		if err := websocket.JSON.Receive(ws, &reply); err != nil {
-			return nil, err
-		}
-		if reply.ID == id {
-			return reply.Result.Result.Value, nil
-		}
-	}
+	return page.boxes()
 }
 
 // page는 order.js가 주는 값이다.
 type page struct {
-	Stuck bool
 	Error string
 	Boxes []struct {
 		Invoice, Courier, Message string
@@ -176,9 +94,6 @@ type page struct {
 }
 
 func (p *page) boxes() (boxes []Box, err error) {
-	if p.Stuck {
-		return nil, ErrStuck
-	}
 	if p.Error != "" {
 		return nil, fmt.Errorf("쿠팡 주문을 읽지 못함: %s", p.Error)
 	}

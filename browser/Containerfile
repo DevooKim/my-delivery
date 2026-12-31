@@ -1,4 +1,4 @@
-# 쿠팡에 로그인해 두는 브라우저. 사람은 8080의 원격 화면으로 로그인하고, 앱은 9223으로 주문 화면을 읽는다.
+# 쿠팡과 AliExpress에 로그인해 두는 브라우저. 사람은 8080의 원격 화면으로 로그인하고, 앱은 9223으로 주문 화면을 읽는다.
 # 데비안의 Chromium은 쿠팡이 막아서 정식 Chrome을 넣는다. 그래서 amd64에서만 돈다.
 FROM docker.io/library/debian:trixie-slim
 ADD https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb /tmp/chrome.deb

@@ -6,8 +6,8 @@ services:
     environment:
       GMAIL_CREDENTIALS: /run/secrets/gmail.json
       TRACKER_URL: http://tracker:4000/graphql
-      COUPANG_BROWSER: ${COUPANG_BROWSER:-}
-      COUPANG_LOGIN_URL: http://localhost:8081
+      BROWSER_DEBUG_URL: ${BROWSER_DEBUG_URL:-}
+      BROWSER_SCREEN_URL: http://localhost:8081
     ports: ["127.0.0.1:8080:8080"] # 로그인이 없으니 바깥에 그대로 열지 않는다
     volumes: ["./data:/data"]
     secrets: [gmail.json]
@@ -18,10 +18,10 @@ services:
     build:
       context: https://github.com/shlee322/delivery-tracker.git#3b3d63b4a754a6939c0f9eaee08c04c164ddb582
 
-  # 쿠팡에 로그인해 두는 브라우저: COUPANG_BROWSER=http://browser:9223 docker compose --profile coupang up --build
+  # 쇼핑몰에 로그인해 두는 브라우저: BROWSER_DEBUG_URL=http://browser:9223 docker compose --profile browser up --build
   # 9223에 닿으면 로그인한 계정을 그대로 쓸 수 있다. 바깥에 열지 않는다.
   browser:
-    profiles: [coupang]
+    profiles: [browser]
     build: browser
     init: true
     environment:

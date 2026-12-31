@@ -8,7 +8,7 @@
     steps: [0, 1, 2, 3, 4].map(i => i <= stage ? { at: at((i - stage) * 6 - .1), place: i ? place : `${more.shop} 메일` } : null), ...more,
   });
   const rocket = s => parcel(s, { number: '1000000000001', order: '1000000000001', carrier: '', courier: '쿠팡 로켓배송', item: '보리차 1.5L, 12개', shop: '쿠팡', by: at(6), due: today(s < 3 ? 1 : 0), slot: '20시 전' }, '송파1');
-  const ship = s => parcel(s, { number: '990000000001', order: '1120000000000001', carrier: 'cn.cainiao.global', courier: '알리 국제배송', item: '무선 조명 스탠드', shop: 'AliExpress' });
+  const ship = s => parcel(s, { number: '990000000001', order: '1120000000000001', carrier: 'cn.cainiao.global', courier: '알리 국제배송', item: '무선 조명 스탠드 외 1개', items: ['무선 조명 스탠드', '접이식 책상'], with: ['1120000000000002'], shop: 'AliExpress', ride: 'ship', eta: today(5), due: s < 3 ? today(5) : '' });
   const plane = (s, more) => parcel(s, { number: 'HW000000001GB', carrier: 'overseas', courier: 'Royal Mail', item: '장난감 자동차 외 2개', shop: 'Toy Shop', ...more }, 'Midlands');
   const korea = s => parcel(s, { number: '6000000000000', order: 'HW000000001GB', depot: true, carrier: 'kr.epost', courier: '우체국택배', item: '장난감 자동차 외 2개', shop: 'Toy Shop', due: s < 3 ? today(1) : '' }, '동서울우편집중국');
   const truck = s => parcel(s, { number: '500000000001', carrier: 'kr.cjlogistics', courier: 'CJ대한통운', item: '세라믹 드리퍼 02', shop: '29CM', due: s < 3 ? today(1) : '', slot: s === 3 ? '14~16시' : '' }, '옥천HUB');
@@ -45,7 +45,7 @@
 
   function show() {
     const [label, deliveries] = SCENES[name][step];
-    source?.onmessage({ data: JSON.stringify({ deliveries, mail: [{ name: 'Gmail', checked: at(0), error: '' }], couriers: [], pushKey: '', browser: '', stuck: false }) });
+    source?.onmessage({ data: JSON.stringify({ deliveries, mail: [{ name: 'Gmail', checked: at(0), error: '' }], couriers: [], pushKey: '', browser: '', stuck: [] }) });
     bar.querySelector('span').textContent = `${step + 1}/${SCENES[name].length} ${label}`;
     bar.querySelector('[data-play]').textContent = timer ? '멈춤' : '재생';
     for (const b of bar.querySelectorAll('[data-scene]')) b.ariaPressed = b.dataset.scene === name;

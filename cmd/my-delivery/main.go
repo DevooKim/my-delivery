@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/DevooKim/my-delivery/internal/aliexpress"
 	"github.com/DevooKim/my-delivery/internal/app"
 	"github.com/DevooKim/my-delivery/internal/coupang"
 	"github.com/DevooKim/my-delivery/internal/push"
@@ -53,9 +54,12 @@ func run() error {
 	if key := os.Getenv("SHIP24_KEY"); key != "" {
 		a.Track.Ship24 = &track.Ship24{Key: key}
 	}
-	if browser := os.Getenv("COUPANG_BROWSER"); browser != "" {
-		c := &coupang.Client{URL: browser}
-		a.Coupang, a.BrowserURL = c.Order, os.Getenv("COUPANG_LOGIN_URL")
+	if chrome := os.Getenv("BROWSER_DEBUG_URL"); chrome != "" {
+		c := &coupang.Client{URL: chrome}
+		a.Coupang, a.BrowserURL = c.Order, os.Getenv("BROWSER_SCREEN_URL")
+		a.AliExpress = func(ctx context.Context, orders []string) (map[string]aliexpress.Order, error) {
+			return aliexpress.Orders(ctx, chrome, orders)
+		}
 	}
 
 	if file := os.Getenv("GMAIL_CREDENTIALS"); file != "" {

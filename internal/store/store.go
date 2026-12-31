@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -38,17 +39,21 @@ type Delivery struct {
 	Carrier string    `json:"carrier"` // 조회 서버가 쓰는 택배사 ID. 쿠팡이 직접 배달하거나 송장을 모르면 비어 있다
 	Courier string    `json:"courier"`
 	Item    string    `json:"item"`
+	Items   []string  `json:"items,omitempty"` // 여러 주문이 한 상자에 담겼을 때 그 상품들. Item은 이것을 "첫 상품 외 n개"로 줄인 것이다
+	With    []string  `json:"with,omitempty"`  // 같은 상자에 담긴 다른 주문번호
 	Shop    string    `json:"shop"`
 	Subject string    `json:"subject"`
 	Stage   int       `json:"stage"`
 	Steps   [5]*Step  `json:"steps"`
-	Due     string    `json:"due"`         // 집화일로 추정했거나 쿠팡이 약속한 도착 예정일. 2006-01-02
-	Slot    string    `json:"slot"`        // 택배사나 쿠팡이 알려 준 도착 시간대. 14~16시, 20시 전
-	By      time.Time `json:"by,omitzero"` // 쿠팡이 약속한 도착 시각. 다른 쇼핑몰이면 없다
-	Guess   bool      `json:"guess"`       // 쿠팡 주문 화면을 못 봐서 약속으로 짐작한 단계다
-	Alert   string    `json:"alert"`       // 배달 실패처럼 사람이 봐야 하는 일
-	Note    string    `json:"note"`        // Alert의 자세한 내용
-	Checked time.Time `json:"checked"`     // 마지막으로 조회에 성공한 때
+	Due     string    `json:"due"`            // 집화일로 추정했거나 쇼핑몰이 약속한 도착 예정일. 2006-01-02
+	Eta     string    `json:"eta,omitempty"`  // 알리가 알려 준 도착 예정일. 이날까지 온다. 다른 해외 배송은 어림할 수 없다
+	Ride    string    `json:"ride,omitempty"` // 한국까지 ship이나 plane으로 온다. 모르면 비어 있다
+	Slot    string    `json:"slot"`           // 택배사나 쿠팡이 알려 준 도착 시간대. 14~16시, 20시 전
+	By      time.Time `json:"by,omitzero"`    // 쿠팡이 약속한 도착 시각. 다른 쇼핑몰이면 없다
+	Guess   bool      `json:"guess"`          // 쿠팡 주문 화면을 못 봐서 약속으로 짐작한 단계다
+	Alert   string    `json:"alert"`          // 배달 실패처럼 사람이 봐야 하는 일
+	Note    string    `json:"note"`           // Alert의 자세한 내용
+	Checked time.Time `json:"checked"`        // 마지막으로 조회에 성공한 때
 }
 
 // Last는 마지막 소식이 있던 때다.
@@ -71,7 +76,7 @@ type State struct {
 // Find는 송장번호나 주문번호로 찾는다.
 func (s *State) Find(number string) *Delivery {
 	for _, d := range s.Deliveries {
-		if d.Number == number || d.Order == number {
+		if d.Number == number || d.Order == number || slices.Contains(d.With, number) {
 			return d
 		}
 	}

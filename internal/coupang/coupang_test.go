@@ -12,17 +12,19 @@ import (
 	"time"
 
 	"golang.org/x/net/websocket"
+
+	"github.com/DevooKim/my-delivery/internal/browser"
 )
 
-// browser는 Chrome의 원격 디버깅 서버를 흉내 낸다. 주문 화면은 answers를 차례로 돌려준다.
-type browser struct {
+// fakeChrome은 Chrome의 원격 디버깅 서버를 흉내 낸다. 주문 화면은 answers를 차례로 돌려준다.
+type fakeChrome struct {
 	*httptest.Server
 	answers        []string
 	opened, closed []string
 }
 
-func newBrowser(t *testing.T) *browser {
-	b := &browser{}
+func newBrowser(t *testing.T) *fakeChrome {
+	b := &fakeChrome{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /json/new", func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "localhost" {
@@ -96,7 +98,7 @@ func TestOrderFailures(t *testing.T) {
 	c := &Client{URL: b.URL}
 	b.answers = []string{`{"stuck":true}`}
 	for _, id := range []string{order, "1000000000002"} { // 막혔으면 다른 주문도 열어 보지 않는다
-		if _, err := c.Order(context.Background(), id); !errors.Is(err, ErrStuck) {
+		if _, err := c.Order(context.Background(), id); !errors.Is(err, browser.ErrStuck) {
 			t.Errorf("%s: %v", id, err)
 		}
 	}
@@ -111,7 +113,7 @@ func TestOrderFailures(t *testing.T) {
 	}
 
 	b.Close()
-	if _, err := (&Client{URL: b.URL}).Order(context.Background(), order); err == nil || errors.Is(err, ErrStuck) {
+	if _, err := (&Client{URL: b.URL}).Order(context.Background(), order); err == nil || errors.Is(err, browser.ErrStuck) {
 		t.Errorf("꺼진 브라우저: %v", err)
 	}
 }

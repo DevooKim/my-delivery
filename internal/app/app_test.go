@@ -20,6 +20,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/DevooKim/my-delivery/internal/aliexpress"
+	"github.com/DevooKim/my-delivery/internal/browser"
 	"github.com/DevooKim/my-delivery/internal/coupang"
 	"github.com/DevooKim/my-delivery/internal/mail"
 	"github.com/DevooKim/my-delivery/internal/push"
@@ -64,9 +66,9 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	key, _ := push.NewKey()
-	browser, _ := ecdh.P256().GenerateKey(rand.Reader)
+	phone, _ := ecdh.P256().GenerateKey(rand.Reader)
 	b64 := base64.RawURLEncoding.EncodeToString
-	w.device = push.Subscription{Endpoint: pushes.URL + "/me", P256dh: b64(browser.PublicKey().Bytes()), Auth: b64(make([]byte, 16))}
+	w.device = push.Subscription{Endpoint: pushes.URL + "/me", P256dh: b64(phone.PublicKey().Bytes()), Auth: b64(make([]byte, 16))}
 	w.App = &App{
 		Store:  st,
 		Track:  &track.Client{URL: tracker.URL},
@@ -186,7 +188,7 @@ func TestCoupangOrderPage(t *testing.T) {
 		}
 		return boxes, problem
 	}
-	stuck := func() bool { return strings.Contains(string(w.snapshot()), `"stuck":true`) }
+	stuck := func() bool { return strings.Contains(string(w.snapshot()), `"stuck":["쿠팡"]`) }
 	endOfDay := time.Date(now.In(store.KST).Year(), now.In(store.KST).Month(), now.In(store.KST).Day(), 23, 59, 0, 0, store.KST)
 	for _, number := range []string{"1000000000001", "1000000000001-2"} {
 		p := parcel(number, now)
@@ -194,7 +196,7 @@ func TestCoupangOrderPage(t *testing.T) {
 		w.register(ctx, p)
 	}
 
-	problem = coupang.ErrStuck
+	problem = browser.ErrStuck
 	w.refresh(ctx)
 	if d := w.get("1000000000001"); !d.Guess || d.Stage != store.Registered || !stuck() {
 		t.Errorf("로그인이 풀림: %+v %s", d, w.snapshot())
@@ -229,7 +231,7 @@ func TestCoupangOrderPage(t *testing.T) {
 	}
 
 	// 다시 막히면 본 데서부터 약속으로 짐작한다
-	boxes, problem = nil, coupang.ErrStuck
+	boxes, problem = nil, browser.ErrStuck
 	w.refresh(ctx)
 	if d := w.get("1000000000001"); !d.Guess || d.Stage != store.InTransit || w.sent.Load() != 0 {
 		t.Errorf("다시 막힘: %+v", d)
@@ -631,5 +633,130 @@ func TestMockupNeverTouchesServer(t *testing.T) {
 	w.Handler().ServeHTTP(rw, httptest.NewRequest("GET", "/mockup", nil))
 	if !strings.Contains(rw.Body.String(), `<script src="/mockup.js"></script><script src="/app.js">`) {
 		t.Errorf("%d: 가짜 서버가 app.js보다 먼저 들어가지 않았다", rw.Code)
+	}
+}
+
+// 알리는 여러 주문을 한 상자에 담고도 메일에는 그중 하나만 적는다. 나머지는 로그인한 화면에서만 같은 송장번호로 나온다
+func TestAliExpressOrdersInOneBox(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	w := newWorld(t)
+	order := func(n, item string) mail.Parcel {
+		return mail.Parcel{Courier: "AliExpress", Number: "112000000000000" + n, Item: item, Shop: "AliExpress", Subject: "발송 완료", At: now}
+	}
+	for _, p := range []mail.Parcel{order("1", "조명"), order("2", "책상 외 1개"), order("3", "의자"), order("4", "양말"),
+		{Carrier: "cn.cainiao.global", Courier: "알리 국제배송", Number: "990000000001", Order: "1120000000000001", Item: "조명", Shop: "AliExpress", At: now}} {
+		w.register(ctx, p)
+	}
+	w.sent.Store(0)
+
+	asked, problem := 0, browser.ErrStuck
+	orders := map[string]aliexpress.Order{}
+	w.AliExpress = func(_ context.Context, ids []string) (map[string]aliexpress.Order, error) {
+		if asked++; len(ids) != 4 {
+			t.Errorf("물어본 주문 %v", ids)
+		}
+		return orders, problem
+	}
+	w.refresh(ctx)
+	if !strings.Contains(string(w.snapshot()), `"stuck":["AliExpress"]`) || w.get("1120000000000002").Carrier != "" {
+		t.Errorf("로그인이 풀림: %s", w.snapshot())
+	}
+
+	problem = nil
+	orders = map[string]aliexpress.Order{
+		"1120000000000001": {Waybill: "990000000001", Eta: "2027-01-06", Ride: "plane"},
+		"1120000000000002": {Waybill: "990000000001", Eta: "2027-01-06", Ride: "plane"},
+		"1120000000000003": {Waybill: "990000000001", Eta: "2027-01-06"},
+		"1120000000000004": {Waybill: "990000000002", Eta: "2027-01-15"},
+	}
+	w.happen("IN_TRANSIT", "", "Outbound in sorting center")
+	w.refresh(ctx)
+	w.Store.View(func(s *store.State) {
+		if len(s.Deliveries) != 2 {
+			t.Fatalf("상자 %d개, 기대 2개", len(s.Deliveries))
+		}
+	})
+	box := w.get("990000000001")
+	if box.Item != "조명 외 3개" || strings.Join(box.Items, "|") != "조명|책상 외 1개|의자" || len(box.With) != 2 || box.Due != "2027-01-06" || box.Ride != "plane" || box.Stage != store.InTransit {
+		t.Errorf("한 상자: %+v", box)
+	}
+	if d := w.get("1120000000000004"); d.Number != "990000000002" || d.Carrier != "cn.cainiao.global" || d.Item != "양말" || d.Due != "2027-01-15" || d.Items != nil {
+		t.Errorf("따로 오는 주문: %+v", d)
+	}
+	if strings.Contains(string(w.snapshot()), `"stuck":["`) || w.sent.Load() != 2 {
+		t.Errorf("로그인 안내가 남았거나, 알림 %d번(기대 2번)", w.sent.Load())
+	}
+	// 합쳐진 주문의 메일이 다시 와도 되살아나지 않는다
+	w.register(ctx, order("3", "의자"))
+	if d := w.get("1120000000000003"); d.Number != "990000000001" || d.Item != "조명 외 3개" {
+		t.Errorf("%+v", d)
+	}
+	if w.refresh(ctx); asked != 2 {
+		t.Errorf("알리 화면을 %d번 열었다. 잘 읽은 뒤에는 한 시간에 한 번만 연다", asked)
+	}
+}
+
+func TestSameWaybillJoinsOrders(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	order := func(n, item string) mail.Parcel {
+		return mail.Parcel{Courier: "AliExpress", Number: "112000000000000" + n, Item: item, Shop: "AliExpress", At: now}
+	}
+	waybill := func(n, item string) mail.Parcel {
+		return mail.Parcel{Carrier: "cn.cainiao.global", Courier: "알리 국제배송", Number: "990000000001", Order: "112000000000000" + n, Item: item, Shop: "AliExpress", At: now}
+	}
+	joined := func(w *world, how string) {
+		t.Helper()
+		if d := w.get("1120000000000002"); d.Number != "990000000001" || d.Item != "조명 외 1개" || len(d.With) != 1 {
+			t.Errorf("%s: %+v", how, d)
+		}
+		w.Store.View(func(s *store.State) {
+			if len(s.Deliveries) != 1 {
+				t.Errorf("%s: %d건", how, len(s.Deliveries))
+			}
+		})
+	}
+	w := newWorld(t)
+	for _, p := range []mail.Parcel{order("1", "조명"), order("2", "책상"), waybill("1", "조명"), waybill("2", "책상"), waybill("2", "책상")} {
+		w.register(ctx, p)
+	}
+	joined(w, "주문마다 송장 메일이 옴")
+
+	w = newWorld(t)
+	for _, p := range []mail.Parcel{order("1", "조명"), order("2", "책상"), waybill("1", "조명")} {
+		w.register(ctx, p)
+	}
+	post := func(body string) *httptest.ResponseRecorder {
+		rw := httptest.NewRecorder()
+		w.Handler().ServeHTTP(rw, httptest.NewRequest("POST", "/api/deliveries", strings.NewReader(body)))
+		return rw
+	}
+	if rw := post(`{"text":"990000000001","carrier":"cn.cainiao.global","order":"1120000000000002"}`); rw.Code != 200 || !strings.Contains(rw.Body.String(), "990000000001") {
+		t.Fatalf("%d %s", rw.Code, rw.Body)
+	}
+	joined(w, "사람이 같은 번호를 넣음")
+	if rw := post(`{"text":"990000000001","carrier":"cn.cainiao.global"}`); rw.Code != 422 {
+		t.Errorf("주문 없이 같은 번호: %d %s", rw.Code, rw.Body)
+	}
+}
+
+// 조회하는 몇 초 사이에 다른 주문이 합쳐져도 그 주문을 잃지 않는다
+func TestJoinSurvivesLookup(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	w := newWorld(t)
+	w.register(ctx, mail.Parcel{Carrier: "cn.cainiao.global", Courier: "알리 국제배송", Number: "990000000001", Order: "1120000000000001", Item: "조명", Shop: "AliExpress", At: now})
+	w.register(ctx, mail.Parcel{Courier: "AliExpress", Number: "1120000000000002", Item: "책상", Shop: "AliExpress", At: now})
+	slow := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		w.Store.Update(func(s *store.State) {
+			if of := s.Find("1120000000000002"); of.Carrier == "" {
+				join(s, s.Find("990000000001"), of)
+			}
+		})
+		fmt.Fprintf(rw, `{"data":{"track":{"events":{"edges":[{"node":{"time":%q,"description":"","status":{"code":"IN_TRANSIT"},"location":null}}]}}}}`, now.Format(time.RFC3339))
+	}))
+	defer slow.Close()
+	w.Track.URL = slow.URL
+	w.refresh(ctx)
+	if d := w.get("1120000000000002"); d.Number != "990000000001" || d.Item != "조명 외 1개" || d.Stage != store.InTransit {
+		t.Errorf("%+v", d)
 	}
 }

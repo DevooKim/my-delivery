@@ -92,7 +92,7 @@ b { font-weight: 600; }
 [data-stage="1"] .sun { --x: -116px; --y: 200px; }
 [data-stage="1"] .sun i { background: #ffd58f; }
 [data-stage="2"] .sun { --y: 400px; }
-[data-stage="2"] .moon { --x: 108px; --y: 104px; }
+[data-stage="2"] .moon { --x: 124px; --y: 168px; }
 
 .clouds, .stars { inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .9s; }
 [data-stage="0"] .clouds, [data-stage="3"] .clouds { opacity: 1; }
@@ -240,7 +240,7 @@ b { font-weight: 600; }
 .hero { position: relative; display: block; width: 100%; padding: 4px 20px 160px; white-space: nowrap; }
 .hero > * { display: block; width: fit-content; }
 .hero .name { font-size: 16px; font-weight: 500; line-height: 24px; max-width: 224px; overflow: hidden; text-overflow: ellipsis; transform-origin: 0 0; }
-.hero .big { font-size: 34px; font-weight: 700; line-height: 44px; letter-spacing: -.015em; }
+.hero .big { font-size: min(34px, 9vw); font-weight: 700; line-height: 44px; letter-spacing: -.015em; }
 .hero .sub { display: flex; align-items: center; gap: 2px; font-size: 15px; line-height: 24px; color: var(--on-sky-2); transition: color .8s; }
 .hero .icon { transition: opacity .2s; }
 .hero:disabled { cursor: default; }
@@ -323,6 +323,7 @@ mark::before { content: ""; position: absolute; z-index: -1; inset: 0 -4px; bord
 .info > div { min-height: 56px; padding: 8px 0; display: grid; grid-template-columns: 80px 1fr auto; align-items: center; border-bottom: 1px solid var(--line); }
 .info dt { color: var(--ink-3); font-size: 14px; }
 .info dd { line-height: 20px; }
+.info p + p { margin-top: 6px; }
 .info dd small { display: block; font-size: 14px; color: var(--ink-2); }
 .copy { min-width: 68px; height: 36px; padding: 0 12px; text-align: center; border-radius: 10px; background: var(--raise); font-size: 14px; font-weight: 500; transition: background-color .15s, transform .15s; }
 a.copy { display: grid; place-items: center; color: inherit; text-decoration: none; }

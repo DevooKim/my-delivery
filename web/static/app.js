@@ -43,8 +43,8 @@ const spaced = n => /\D/.test(n) ? n : n.length === 13 ? n.replace(/(.{5})(.{4})
 const DOOR = /문\s?앞|경비실|관리실|택배함|소화전/; // 서버(internal/track)와 같은 목록
 // 주문만 알고 송장번호를 모르는 배송. 쿠팡은 도착 약속(by)이 있어 따로 본다
 const waiting = d => !d.carrier && !d.by;
-// 이동 장면의 탈것. 조회 기록에는 배인지 비행기인지 나오지 않는다. 알리는 웨이하이에서 배로 오고, 다른 해외 배송은 대개 비행기다
-const ride = d => d.courier.includes('로켓') ? 'rocket' : { 'cn.cainiao.global': 'ship', overseas: 'plane' }[d.carrier] ?? 'truck';
+// 이동 장면의 탈것. 알리 화면에 배로 온다고 적혀 있지 않으면 해외 배송은 비행기다
+const ride = d => d.courier.includes('로켓') ? 'rocket' : ['cn.cainiao.global', 'overseas'].includes(d.carrier) ? d.ride || 'plane' : 'truck';
 // 쿠팡이 직접 배달하면 carrier가 없다. 주문 화면을 못 봤을 때(guess)는 주문 메일에 적힌 도착 약속만 안다
 function headline(d) {
   const { at, place } = d.steps[d.stage] ?? {}, left = daysLeft(d);
@@ -58,7 +58,7 @@ function headline(d) {
   if (left < 0) return ['늦어지고 있어요', sub];
   if (!d.carrier) return [promise, sub];
   if (d.stage === 3) return [d.slot ? `오늘 ${d.slot} 도착` : '오늘 도착', sub];
-  return [d.due ? `${arrival(d)} 도착 예정` : '오는 중이에요', sub];
+  return [d.due ? `${arrival(d)}${d.eta ? '까지' : ''} 도착 예정` : '오는 중이에요', sub];
 }
 const eta = d => waiting(d) ? '송장 대기' : d.alert ? '확인 필요' : d.stage === 0 && d.carrier ? '출발 전' : d.stage === 4 ? day(d.steps[4].at) : daysLeft(d) < 0 ? '지연' : d.stage === 3 ? d.slot || '오늘' : arrival(d) || '오는 중';
 const when = (d, i) => {
@@ -158,11 +158,11 @@ const detail = d => {
   return `
   ${d.guess || waiting(d) ? '' : steps(d)}
   <dl class="info" data-flip="info">
-    <div><dt>상품</dt><dd>${esc(d.item)}</dd></div>
+    <div><dt>상품</dt><dd>${(d.items ?? [d.item]).map(item => `<p>${esc(item)}</p>`).join('')}</dd></div>
     ${d.carrier ? `<div><dt>송장번호</dt><dd>${spaced(d.number)}<small>${esc(d.courier)}</small></dd><button class="copy" data-copy="${esc(d.number)}"><span class="r"><span>복사</span></span></button></div>`
       : (d.guess || waiting(d)) && !d.depot ? `<div><dt>송장번호</dt><dd>아직 몰라요<small>구매 페이지에서 확인해 주세요</small></dd><button class="copy" data-add="${esc(d.number)}">넣기</button></div>` : ''}
     ${d.carrier === 'overseas' || d.depot && !d.carrier ? `<div><dt>한국 송장</dt><dd>아직 몰라요<small>배대지가 보낸 뒤에 나와요</small></dd><button class="copy" data-add="${esc(d.number)}">넣기</button></div>` : ''}
-    ${d.order ? `<div><dt>${d.depot ? '해외 송장' : '주문번호'}</dt><dd>${esc(order)}<small>${esc(d.carrier ? d.shop : d.courier)}</small></dd>${PAGE[d.shop] ? `<a class="copy" href="${esc(PAGE[d.shop](order))}" target="_blank" rel="noopener">구매 페이지</a>` : ''}</div>` : ''}
+    ${d.order ? `<div><dt>${d.depot ? '해외 송장' : '주문번호'}</dt><dd>${esc(order)}<small>${esc(d.carrier ? d.shop : d.courier)}${d.with ? ` · 주문 ${d.with.length + 1}건 합배송` : ''}</small></dd>${PAGE[d.shop] ? `<a class="copy" href="${esc(PAGE[d.shop](order))}" target="_blank" rel="noopener">구매 페이지</a>` : ''}</div>` : ''}
     ${d.by ? `<div id="browser"${server?.browser ? '' : ' hidden'}><dt>배송 조회</dt><dd>쿠팡 브라우저<small>로그인이 풀리면 열어 주세요</small></dd><a class="copy" href="${esc(server?.browser ?? '')}" target="_blank" rel="noopener">열기</a></div>` : ''}
     ${d.subject ? `<div><dt>가져온 메일</dt><dd>${esc(d.subject)}<small>${esc(d.shop)}</small></dd></div>` : ''}
   </dl>
@@ -331,7 +331,7 @@ async function notices() {
   if (!server) return;
   const push = await pushState();
   const html = (server.mail ?? []).filter(m => m.error).map(m => notice(`${m.name} 메일을 확인할 수 없어요`, m.error)).join('')
-    + (server.stuck ? notice('쿠팡 브라우저를 확인해 주세요', '로그인이 풀렸거나 쿠팡이 막았어요.', server.browser && `<a href="${esc(server.browser)}" target="_blank" rel="noopener">열기</a>`) : '')
+    + (server.stuck ?? []).map(shop => notice(`${shop}에 로그인해 주세요`, '로그인이 풀렸거나 접속이 막혔어요.', server.browser && `<a href="${esc(server.browser)}" target="_blank" rel="noopener">열기</a>`)).join('')
     + (push === 'off' ? notice('배송 상태가 바뀌면 알려드릴게요', pushProblem, '<button data-push>알림 켜기</button>') : push === 'install' ? notice('알림을 받으려면 앱으로 추가해 주세요', '공유 버튼을 누르고 ‘홈 화면에 추가’를 고르세요.') : '');
   if (html === noticeHTML) return;
   noticeHTML = html;

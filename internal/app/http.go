@@ -109,19 +109,37 @@ func (a *App) add(w http.ResponseWriter, r *http.Request) {
 		Item: cmp.Or(strings.TrimSpace(in.Item), p.Item, p.Courier+" 배송"), Shop: "직접 추가",
 		Steps: [5]*store.Step{{At: time.Now(), Place: "직접 추가"}},
 	}
+	joined := false
+	look := func(s *store.State) (box, of *store.Delivery) {
+		box = s.Find(p.Number)
+		if in.Order != "" {
+			of = s.Find(in.Order)
+		}
+		joined = box != nil && of != nil && of != box && waiting(of)
+		return box, of
+	}
 	a.Store.View(func(s *store.State) {
-		if s.Find(p.Number) != nil {
+		switch box, of := look(s); {
+		case joined:
+		case box != nil:
 			problem = "이미 있는 송장번호예요."
-		} else if in.Order != "" {
-			if of := s.Find(in.Order); of != nil {
-				resume(&d, of)
-			} else {
-				problem = "주문을 찾지 못했어요. 목록에서 다시 골라 주세요."
-			}
+		case of != nil:
+			resume(&d, of)
+		case in.Order != "":
+			problem = "주문을 찾지 못했어요. 목록에서 다시 골라 주세요."
 		}
 	})
 	if problem != "" {
 		http.Error(w, problem, http.StatusUnprocessableEntity)
+		return
+	}
+	if joined { // 다른 주문과 한 상자에 담겨 온다
+		a.Store.Update(func(s *store.State) {
+			if box, of := look(s); joined {
+				join(s, box, of)
+			}
+		})
+		json.NewEncoder(w).Encode(map[string]string{"number": p.Number})
 		return
 	}
 	d.Number, d.Carrier, d.Courier = p.Number, p.Carrier, p.Courier
