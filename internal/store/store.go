@@ -34,6 +34,7 @@ type Step struct {
 type Delivery struct {
 	Number  string    `json:"number"`  // 송장번호. 아직 모르면 주문번호다. 배송을 구분하는 키로도 쓴다
 	Order   string    `json:"order"`   // 주문 메일로 알았을 때의 주문번호. 쿠팡 주문이 나뉘어 오면 둘째부터 -2가 붙는다
+	Depot   bool      `json:"depot"`   // 배대지를 거치는 해외 배송이다. Order에 배대지까지 온 해외 송장번호가 있다
 	Carrier string    `json:"carrier"` // 조회 서버가 쓰는 택배사 ID. 쿠팡이 직접 배달하거나 송장을 모르면 비어 있다
 	Courier string    `json:"courier"`
 	Item    string    `json:"item"`

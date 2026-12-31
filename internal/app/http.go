@@ -99,7 +99,7 @@ func (a *App) add(w http.ResponseWriter, r *http.Request) {
 			problem = "이미 있는 송장번호예요."
 		} else if in.Order != "" {
 			if of := s.Find(in.Order); of != nil {
-				d = store.Delivery{Order: of.Order, Item: of.Item, Shop: of.Shop, Subject: of.Subject, Steps: [5]*store.Step{of.Steps[0]}}
+				resume(&d, of)
 			} else {
 				problem = "주문을 찾지 못했어요. 목록에서 다시 골라 주세요."
 			}

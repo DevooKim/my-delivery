@@ -26,6 +26,9 @@ func TestParse(t *testing.T) {
 		return base64.StdEncoding.EncodeToString([]byte(b))
 	}
 	for _, c := range []struct{ name, mail, want string }{
+		{"배대지. 실제 출고 메일은 아직 받아 본 적이 없다",
+			eml("customerservice@geniezip.com", "국내 배송 안내", "text/html", `<table><tr><td>택배사</td><td>우체국택배</td></tr><tr><td>송장번호</td><td>6000000000000</td></tr></table>`),
+			"지니집|지니집 상품|kr.epost|6000000000000"},
 		{"머리글 줄과 값 줄이 나뉜 표, 옆 칸에 주문번호",
 			eml("29CM <no-reply@29cm.co.kr>", "[29CM] 주문하신 상품이 발송되었습니다", "text/html",
 				`<style>.a{color:red}</style><table><tr><th>주문번호</th><th>상품명</th><th>수량</th><th>택배사</th><th>송장번호</th></tr>

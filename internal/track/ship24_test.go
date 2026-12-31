@@ -58,6 +58,20 @@ func TestShip24(t *testing.T) {
 	}
 }
 
+// 한국 밖에서 배달을 마쳤으면 집이 아니라 배대지다
+func TestShip24Depot(t *testing.T) {
+	reply := ""
+	s := &Ship24{Key: "key", HTTP: &http.Client{Transport: roundTrip(func(string) (int, string) { return 201, reply })}}
+	for _, c := range []struct{ to, place, want string }{
+		{`"GB"`, "Slough", Depot}, {`null`, "", Depot}, {`"KR"`, "", "DELIVERED"}, {`null`, "SEOUL - KOREA, REPUBLIC OF", "DELIVERED"},
+	} {
+		reply = `{"data":{"trackings":[{"shipment":{"destinationCountryCode":` + c.to + `},"events":[{"occurrenceDatetime":"2027-01-02T11:00:00Z","location":"` + c.place + `","statusMilestone":"delivered"}]}]}}`
+		if events, err := s.Events(context.Background(), "HW000000001GB"); err != nil || len(events) != 1 || events[0].Code != c.want {
+			t.Errorf("%+v: %+v %v", c, events, err)
+		}
+	}
+}
+
 func TestShip24Failures(t *testing.T) {
 	status, reply := 0, ""
 	s := &Ship24{Key: "key", HTTP: &http.Client{Transport: roundTrip(func(string) (int, string) { return status, reply })}}

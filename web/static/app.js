@@ -49,7 +49,7 @@ const ride = d => d.courier.includes('로켓') ? 'rocket' : { 'cn.cainiao.global
 function headline(d) {
   const { at, place } = d.steps[d.stage] ?? {}, left = daysLeft(d);
   const promise = [arrival(d), d.slot, '도착'].filter(Boolean).join(' ');
-  if (waiting(d)) return ['송장 대기 중', dots(d.shop, '송장번호를 넣어 주세요')];
+  if (waiting(d)) return d.depot ? ['배대지에 도착했어요', '한국 송장번호를 넣어 주세요'] : ['송장 대기 중', dots(d.shop, '송장번호를 넣어 주세요')];
   if (d.guess) return [d.stage === 4 ? '도착했을 시간이에요' : promise, dots(d.courier, '주문 메일 기준')];
   if (d.alert) return [d.alert, dots(d.note || d.courier)];
   if (d.stage === 0 && d.carrier) return ['출발 준비 중', dots('송장 확인', d.courier)];
@@ -127,7 +127,7 @@ const tile = d => {
 // 단계가 바뀌면 그림과 글의 키도 바뀌어서 morph가 새로 들어온 것으로 움직인다
 const row = d => {
   const id = d.number, text = d.stage === 4 ? d.shop : d.alert || headline(d)[1];
-  const meta = d.stage === 0
+  const meta = d.stage === 0 && !d.depot
     ? `<span data-flip="courier:${id}">${esc(d.courier)}</span><span data-flip="no:${id}">${d.carrier ? spaced(id) : d.slot}</span>`
     : `<span data-flip="meta:${id}:${d.stage}">${esc(text)}</span>`;
   return `<li data-flip="row:${id}"><button class="row${d.stage === 4 ? ' got' : ''}" data-id="${id}">
@@ -143,7 +143,7 @@ const home = () => `${heroId ? `<div class="tape" data-flip="tape"><div class="t
     <ol>${STEP.map(s => `<li>${s}</li>`).join('')}</ol></div>` : ''}
   <div id="notices">${noticeHTML}</div><div id="lists">${lists()}</div><div class="tools"><button data-add="">송장번호로 추가</button></div>`;
 const steps = d => `<div class="steps" data-flip="steps"><div class="rail"><i></i></div><div class="carry"><svg class="spool"><use href="#spool"/></svg></div>
-    <ol>${[d.order ? '주문 확인' : STEP_FULL[0], ...STEP_FULL.slice(1)].map(s => `<li><b>${s}</b><time><span class="r"></span></time><span class="where"><span class="r"></span></span></li>`).join('')}</ol></div>`;
+    <ol>${[d.depot ? '해외 배송' : d.order ? '주문 확인' : STEP_FULL[0], ...STEP_FULL.slice(1)].map(s => `<li><b>${s}</b><time><span class="r"></span></time><span class="where"><span class="r"></span></span></li>`).join('')}</ol></div>`;
 // 송장번호를 확인할 수 있는 구매 페이지
 const PAGE = {
   쿠팡: order => `https://link.coupang.com/re/MYORDERDETAIL?pageKey=${order}`,
@@ -160,8 +160,9 @@ const detail = d => {
   <dl class="info" data-flip="info">
     <div><dt>상품</dt><dd>${esc(d.item)}</dd></div>
     ${d.carrier ? `<div><dt>송장번호</dt><dd>${spaced(d.number)}<small>${esc(d.courier)}</small></dd><button class="copy" data-copy="${esc(d.number)}"><span class="r"><span>복사</span></span></button></div>`
-      : d.guess || waiting(d) ? `<div><dt>송장번호</dt><dd>아직 몰라요<small>구매 페이지에서 확인해 주세요</small></dd><button class="copy" data-add="${esc(d.number)}">넣기</button></div>` : ''}
-    ${d.order ? `<div><dt>주문번호</dt><dd>${esc(order)}<small>${esc(d.carrier ? d.shop : d.courier)}</small></dd>${PAGE[d.shop] ? `<a class="copy" href="${esc(PAGE[d.shop](order))}" target="_blank" rel="noopener">구매 페이지</a>` : ''}</div>` : ''}
+      : (d.guess || waiting(d)) && !d.depot ? `<div><dt>송장번호</dt><dd>아직 몰라요<small>구매 페이지에서 확인해 주세요</small></dd><button class="copy" data-add="${esc(d.number)}">넣기</button></div>` : ''}
+    ${d.carrier === 'overseas' || d.depot && !d.carrier ? `<div><dt>한국 송장</dt><dd>아직 몰라요<small>배대지가 보낸 뒤에 나와요</small></dd><button class="copy" data-add="${esc(d.number)}">넣기</button></div>` : ''}
+    ${d.order ? `<div><dt>${d.depot ? '해외 송장' : '주문번호'}</dt><dd>${esc(order)}<small>${esc(d.carrier ? d.shop : d.courier)}</small></dd>${PAGE[d.shop] ? `<a class="copy" href="${esc(PAGE[d.shop](order))}" target="_blank" rel="noopener">구매 페이지</a>` : ''}</div>` : ''}
     ${d.by ? `<div id="browser"${server?.browser ? '' : ' hidden'}><dt>배송 조회</dt><dd>쿠팡 브라우저<small>로그인이 풀리면 열어 주세요</small></dd><a class="copy" href="${esc(server?.browser ?? '')}" target="_blank" rel="noopener">열기</a></div>` : ''}
     ${d.subject ? `<div><dt>가져온 메일</dt><dd>${esc(d.subject)}<small>${esc(d.shop)}</small></dd></div>` : ''}
   </dl>
@@ -263,7 +264,7 @@ function apply(next) {
   const before = focus();
   deliveries = next;
   const now = focus();
-  if (!before || !settled() || route() !== openId || before.guess !== now.guess) return show(route());
+  if (!before || !settled() || route() !== openId || before.guess !== now.guess || waiting(before) !== waiting(now)) return show(route());
   morph(() => {
     if (!openId) $('lists').innerHTML = lists();
     paint();

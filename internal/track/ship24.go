@@ -19,6 +19,9 @@ import (
 // Overseas는 Delivery Tracker가 모르는 해외 택배의 조회 ID다. 택배사는 Ship24가 번호로 알아낸다.
 const Overseas = "overseas"
 
+// Depot은 해외 택배가 한국이 아닌 곳에 배달됐다는 기록이다. 한국에 사는 사람에게는 배대지에 닿았다는 뜻이다.
+const Depot = "DEPOT"
+
 var (
 	ErrRejected = errors.New("Ship24가 받지 않은 번호")
 	ErrQuota    = errors.New("이번 달 Ship24 조회 건수를 다 씀")
@@ -64,6 +67,9 @@ func (s *Ship24) Events(ctx context.Context, number string) ([]Event, error) {
 		Errors []struct{ Code, Message string }
 		Data   struct {
 			Trackings []struct {
+				Shipment struct {
+					To string `json:"destinationCountryCode"`
+				}
 				Events []struct {
 					Status, Location string
 					At               string `json:"occurrenceDatetime"`
@@ -90,10 +96,13 @@ func (s *Ship24) Events(ctx context.Context, number string) ([]Event, error) {
 		return nil, fmt.Errorf("Ship24 응답 %s에 결과가 없다", res.Status)
 	}
 	var events []Event
+	home := out.Data.Trackings[0].Shipment.To == "KR"
 	for _, e := range out.Data.Trackings[0].Events {
 		code := cmp.Or(milestones[e.Milestone], "UNKNOWN")
 		if e.Code == "transit_handover" {
 			code = "AT_PICKUP"
+		} else if code == "DELIVERED" && !home && !strings.Contains(strings.ToLower(e.Location), "korea") {
+			code = Depot
 		}
 		events = append(events, Event{Code: code, Text: strings.TrimSpace(e.Status), Place: strings.TrimSpace(e.Location), At: occurred(e.At)})
 	}

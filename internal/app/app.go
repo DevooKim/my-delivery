@@ -122,12 +122,36 @@ func (a *App) register(ctx context.Context, p mail.Parcel) {
 		if of := s.Find(p.Order); p.Order != "" && of != nil && of.Carrier == "" { // 송장번호를 기다리던 주문이다
 			d.Steps[0] = of.Steps[0]
 			*of = *d
+		} else if of := forwarded(s); p.Shop == mail.Forwarder && of != nil {
+			resume(d, of)
+			*of = *d
 		} else {
 			s.Deliveries = append(s.Deliveries, d)
 		}
 	})
 	if !known && d.Carrier != "" && time.Since(p.At) < time.Hour {
 		a.notify(ctx, message{Title: "새 배송을 등록했어요", Body: p.Shop + " 메일에서 송장을 찾았어요", URL: "/", Tag: d.Number})
+	}
+}
+
+// forwarded는 배대지가 한국으로 보낸 해외 배송을 찾는다. 후보가 둘이면 어느 것인지 알 수 없어 nil이다.
+func forwarded(s *store.State) (found *store.Delivery) {
+	for _, d := range s.Deliveries {
+		if d.Carrier == track.Overseas || d.Depot && d.Carrier == "" {
+			if found != nil {
+				return nil
+			}
+			found = d
+		}
+	}
+	return found
+}
+
+// resume은 새 송장 d가 of의 상품과 주문을 이어받게 한다.
+func resume(d, of *store.Delivery) {
+	d.Order, d.Item, d.Shop, d.Subject, d.Depot, d.Steps[0] = of.Order, of.Item, of.Shop, of.Subject, of.Depot, of.Steps[0]
+	if of.Carrier == track.Overseas { // 배대지에 닿았다는 기록보다 한국 송장이 먼저 나왔다
+		d.Order, d.Depot = of.Number, true
 	}
 }
 
@@ -204,7 +228,7 @@ func (a *App) refresh(ctx context.Context) {
 	var active []store.Delivery
 	expired := false
 	old := func(d *store.Delivery) bool {
-		if d.Carrier == "" && d.By.IsZero() {
+		if d.Carrier == "" && d.By.IsZero() && !d.Depot {
 			return time.Since(d.Last()) > unsent
 		}
 		return time.Since(d.Last()) > keep
@@ -232,11 +256,12 @@ func (a *App) refresh(ctx context.Context) {
 			continue
 		}
 		a.Store.Update(func(s *store.State) {
-			if saved := s.Find(was.Number); saved != nil {
+			// 조회하는 사이에 사람이 송장번호를 채웠으면 그대로 둔다
+			if saved := s.Find(was.Number); saved != nil && saved.Number == was.Number {
 				*saved = d
 			}
 		})
-		if !d.Guess && (d.Stage > was.Stage || d.Alert != "" && (d.Alert != was.Alert || d.Note != was.Note)) {
+		if !d.Guess && (d.Stage > was.Stage || d.Depot != was.Depot || d.Alert != "" && (d.Alert != was.Alert || d.Note != was.Note)) {
 			a.notify(ctx, news(&d, time.Now()))
 		}
 	}
@@ -269,6 +294,8 @@ func news(d *store.Delivery, now time.Time) message {
 	switch {
 	case d.Alert != "":
 		m.Title, m.Body = d.Alert, dots(d.Item, d.Note)
+	case d.Depot && d.Carrier == "":
+		m.Title, m.Body = "배대지에 도착했어요", dots(d.Item, "한국 송장번호를 넣어 주세요")
 	case d.Stage == store.PickedUp:
 		m.Title, m.Body = "택배사가 상품을 가져갔어요", dots(d.Item, arrival)
 	case d.Stage == store.InTransit:

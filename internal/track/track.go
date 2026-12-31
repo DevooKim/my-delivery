@@ -162,6 +162,11 @@ func Apply(d *store.Delivery, events []Event) {
 		if e.At.Before(oldest) {
 			continue
 		}
+		if e.Code == Depot { // 여기서부터는 한국 송장번호를 넣어 주기를 기다리는 배송이다
+			d.Depot, d.Order, d.Carrier, d.Stage = true, d.Number, "", store.Registered
+			d.Steps, d.Alert, d.Note = [5]*store.Step{{At: e.At, Place: "배대지"}}, "", ""
+			break
+		}
 		stage, ok := stageOf(e)
 		if alert := alerts[e.Code]; alert != "" {
 			d.Alert, d.Note = alert, e.Text

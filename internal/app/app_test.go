@@ -325,6 +325,7 @@ func TestNews(t *testing.T) {
 		{store.Delivery{Stage: 3, Steps: [5]*store.Step{3: at("송파1")}, Due: "2026-12-31", Slot: "7시 전"}, "내일 7시 전에 도착해요", "드리퍼 · 배달 출발"}, // 쿠팡 새벽배송
 		{store.Delivery{Stage: 3, Steps: [5]*store.Step{3: {At: now.AddDate(0, 0, -1)}}, Slot: "13~15시"}, "배달을 시작했어요", "드리퍼"},
 		{store.Delivery{Stage: 3, Steps: [5]*store.Step{3: at("서울마포")}, Alert: "배달하지 못했어요", Note: "고객부재"}, "배달하지 못했어요", "드리퍼 · 고객부재"},
+		{store.Delivery{Depot: true, Steps: [5]*store.Step{at("배대지")}}, "배대지에 도착했어요", "드리퍼 · 한국 송장번호를 넣어 주세요"},
 		{store.Delivery{Stage: 4, Steps: [5]*store.Step{4: at("서울마포")}}, "도착했어요", "드리퍼 · 12:00"},
 		{store.Delivery{Stage: 4, Steps: [5]*store.Step{4: at("문 앞")}}, "문 앞에 도착했어요", "드리퍼 · 12:00"},
 	} {
@@ -494,6 +495,72 @@ func TestOverseasNeedsKey(t *testing.T) {
 	w.register(ctx, shipped)
 	if d := w.get(shipped.Number); d.Stage != store.InTransit || d.Courier != "Royal Mail" || !strings.Contains(string(w.snapshot()), "해외 택배") {
 		t.Errorf("%+v", d)
+	}
+}
+
+// 해외 배송이 배대지에 닿으면 끝난 것이 아니라 한국 송장번호를 기다린다
+func TestForwardedParcelContinuesInKorea(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	arrived := func() (int, string) {
+		return 201, fmt.Sprintf(`{"data":{"trackings":[{"shipment":{"destinationCountryCode":"GB"},"events":[{"status":"Delivered","occurrenceDatetime":%q,"location":"Slough","statusMilestone":"delivered"}]}]}}`, now.UTC().Format(time.RFC3339))
+	}
+	moving := func() (int, string) { return 201, `{"data":{"trackings":[{"events":[]}]}}` }
+	shipped := mail.Parcel{Carrier: track.Overseas, Courier: "Royal Mail", Number: "HW000000001GB", Item: "장난감", Shop: "Toy Shop", Subject: "on the way", At: now.Add(-20 * 24 * time.Hour)}
+	korean := mail.Parcel{Carrier: "kr.epost", Courier: "우체국택배", Number: "6000000000000", Item: "지니집 상품", Shop: mail.Forwarder, Subject: "국내 배송 안내", At: now}
+	start := func(reply func() (int, string)) *world {
+		w := newWorld(t)
+		w.Track.Ship24 = &track.Ship24{Key: "key", HTTP: &http.Client{Transport: roundTrip(reply)}}
+		w.register(ctx, shipped)
+		return w
+	}
+	continued := func(w *world, how string) {
+		t.Helper()
+		w.register(ctx, shipped) // 같은 메일을 다시 읽어도 늘지 않는다
+		w.Store.View(func(s *store.State) {
+			if len(s.Deliveries) != 1 {
+				t.Fatalf("%s: %d건으로 나뉘었다", how, len(s.Deliveries))
+			}
+			if d := s.Deliveries[0]; d.Number != "6000000000000" || d.Order != shipped.Number || !d.Depot || d.Item != "장난감" || d.Shop != "Toy Shop" || d.Carrier != "kr.epost" {
+				t.Errorf("%s: %+v", how, d)
+			}
+		})
+	}
+	byHand := func(w *world) *httptest.ResponseRecorder {
+		rw := httptest.NewRecorder()
+		w.Handler().ServeHTTP(rw, httptest.NewRequest("POST", "/api/deliveries", strings.NewReader(`{"text":"우체국택배 6000000000000","order":"HW000000001GB"}`)))
+		return rw
+	}
+
+	reply := moving
+	w := start(func() (int, string) { return reply() })
+	w.sent.Store(0)
+	reply = arrived
+	w.refresh(ctx)
+	w.refresh(ctx)
+	if d := w.get(shipped.Number); d.Stage != store.Registered || d.Carrier != "" || !d.Depot || d.Steps[store.Delivered] != nil || w.sent.Load() != 1 {
+		t.Errorf("배대지 도착: %+v, 알림 %d번", d, w.sent.Load())
+	}
+	if rw := byHand(w); rw.Code != 200 {
+		t.Fatalf("한국 송장 넣기: %d %s", rw.Code, rw.Body)
+	}
+	continued(w, "사람이 넣음")
+
+	w = start(arrived)
+	w.register(ctx, korean)
+	continued(w, "배대지 메일")
+
+	w = start(moving)
+	byHand(w)
+	continued(w, "배대지에 닿았다는 기록이 없음")
+
+	// 해외 배송이 둘이면 배대지 메일이 어느 것의 송장인지 알 수 없다
+	w = start(arrived)
+	other := shipped
+	other.Number = "HW000000002GB"
+	w.register(ctx, other)
+	w.register(ctx, korean)
+	if d := w.get(korean.Number); d.Depot || d.Shop != mail.Forwarder || w.get(other.Number).Carrier != "" {
+		t.Errorf("엉뚱한 배송에 이었다: %+v", d)
 	}
 }
 

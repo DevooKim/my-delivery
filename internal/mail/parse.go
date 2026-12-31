@@ -51,6 +51,9 @@ type Choice struct {
 // Overseas는 위의 택배사가 아닌 해외 택배다. Ship24에 맡긴다.
 var Overseas = Choice{track.Overseas, "해외 택배"}
 
+// Forwarder는 해외에서 받은 물건을 한국으로 보내 주는 배대지다.
+const Forwarder = "지니집"
+
 // Choices는 송장번호 자릿수에 맞는 택배사를 준다. 번호가 비면 모두 준다.
 func Choices(number string) (all []Choice) {
 	for _, c := range couriers {
@@ -186,6 +189,8 @@ func Parse(r io.Reader, at time.Time) (parcels []Parcel, subject string, err err
 	switch {
 	case strings.HasSuffix(host, "coupang.com"):
 		parcels = coupang(body, at.In(store.KST))
+	case strings.HasSuffix(host, "geniezip.com"):
+		shop, parcels = Forwarder, find(body)
 	case strings.HasSuffix(host, "aliexpress.com"):
 		shop = "AliExpress" // 보낸 사람 이름이 transaction일 때도 있다
 		p := Parcel{Item: itemBetween(items(body), 0, len(body))}
