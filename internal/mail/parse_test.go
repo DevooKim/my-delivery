@@ -149,6 +149,10 @@ func TestOverseas(t *testing.T) {
 	for _, c := range []struct{ name, mail, want string }{
 		{"택배사를 적음", shipped("A shipment from order TS1001 is on the way", `Royal Mail tracking number: <a href="https://toyshop.example/_t/c/v3/y">HW000000001GB</a>`), "overseas|Royal Mail|HW000000001GB|Toy Car 외 1개|Toy Shop"},
 		{"택배사를 모름", shipped("Your order has shipped", `Your tracking number: 1z999aa10123456784`), "overseas|해외 택배|1Z999AA10123456784|Toy Car 외 1개|Toy Shop"},
+		{"글과 HTML이 함께 옴", eml("Toy Shop <hello@toyshop.example>", "A shipment from order TS1001 is on the way", `multipart/alternative; boundary="b"`,
+			"--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nRoyal Mail tracking number: HW000000001GB\r\nToy Car × 1\r\nToy Boat × 2\r\n"+
+				"--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Royal Mail tracking number: <a>HW000000001GB</a></p><p>Toy Car&nbsp;×&nbsp;1</p><p>Toy Boat&nbsp;×&nbsp;2</p>\r\n--b--\r\n"),
+			"overseas|Royal Mail|HW000000001GB|Toy Car 외 1개|Toy Shop"},
 		{"번호가 없음", shipped("Your order has shipped", `Tracking number: available-soon`), ""},
 		{"반품", shipped("Your return is on the way", `Royal Mail tracking number: HW000000001GB`), ""},
 	} {

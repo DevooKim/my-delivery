@@ -478,7 +478,7 @@ func items(text string) (found []item) {
 func itemBetween(all []item, from, to int) string {
 	var in []string
 	for _, it := range all {
-		if it.at >= from && it.at < to {
+		if it.at >= from && it.at < to && !slices.Contains(in, it.name) { // 메일 하나에 글과 HTML로 두 번 적혀 있다
 			in = append(in, it.name)
 		}
 	}
