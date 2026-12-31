@@ -62,7 +62,7 @@ func Read(text string) (p Parcel) {
 	if found := find(tidy(text)); len(found) > 0 {
 		return found[0]
 	}
-	if n := postal.FindString(strings.ToUpper(text)); n != "" {
+	if n := postal.FindString(strings.ToUpper(text)); n != "" && !strings.HasSuffix(n, "GB") { // GB는 Royal Mail이라 조회할 곳이 없다
 		return Parcel{Carrier: "cn.cainiao.global", Courier: "알리 국제배송", Number: n}
 	}
 	bare := strings.NewReplacer(" ", "", "-", "", "\n", "")
@@ -111,7 +111,7 @@ var (
 	postal    = regexp.MustCompile(`\b[A-Z]{2}\d{9}[A-Z]{2}\b`)
 	numeric   = regexp.MustCompile(`^\d{9,14}$`)
 
-	// 29CM와 네이버페이의 주문 메일
+	// 29CM, 무신사, 네이버페이의 주문 메일
 	orderNumber = regexp.MustCompile(`주문번호\s*[:：]?\s*([A-Z]*[\d-]{10,})`)
 	orderItem   = regexp.MustCompile(`(?m)^(.+)\n옵션 ?:`)
 
@@ -187,7 +187,13 @@ func Parse(r io.Reader, at time.Time) (parcels []Parcel, subject string, err err
 			parcels = []Parcel{p}
 		}
 	default:
-		if parcels = find(body); len(parcels) == 0 && (strings.HasSuffix(host, "29cm.co.kr") || strings.HasSuffix(host, "navercorp.com")) {
+		musinsa, naver := strings.HasSuffix(host, "musinsa.com"), strings.HasSuffix(host, "navercorp.com")
+		if musinsa {
+			shop = "무신사"
+		}
+		parcels = find(body)
+		// 네이버페이로 낸 기부나 이용권에는 배송지가 없다
+		if len(parcels) == 0 && (musinsa || strings.HasSuffix(host, "29cm.co.kr") || naver && strings.Contains(body, "배송지")) {
 			parcels = ordered(body, shop)
 		}
 	}
@@ -258,7 +264,7 @@ func plain(r io.Reader) string {
 // ordered는 송장 없이 주문만 알리는 메일에서 주문번호와 상품을 찾는다. 송장번호는 나중에 사람이 넣는다.
 func ordered(text, shop string) []Parcel {
 	order := orderNumber.FindStringSubmatch(text)
-	if order == nil || !strings.Contains(text, "배송지") { // 기부나 이용권 결제에는 배송지가 없다
+	if order == nil {
 		return nil
 	}
 	var names []item
