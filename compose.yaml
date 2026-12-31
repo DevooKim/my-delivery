@@ -1,0 +1,15 @@
+# 서버와 배송 조회 서버를 함께 띄운다: docker compose up --build
+services:
+  app:
+    build: { context: ., dockerfile: Containerfile }
+    env_file: .env
+    environment:
+      TRACKER_URL: http://tracker:4000/graphql
+    ports: ["127.0.0.1:8080:8080"] # 로그인이 없으니 바깥에 그대로 열지 않는다
+    volumes: ["./data:/data"]
+    depends_on: [tracker]
+
+  # 택배사 조회 서버 (Delivery Tracker, Elastic License 2.0)
+  tracker:
+    build:
+      context: https://github.com/shlee322/delivery-tracker.git#3b3d63b4a754a6939c0f9eaee08c04c164ddb582

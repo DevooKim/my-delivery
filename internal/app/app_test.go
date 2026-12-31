@@ -1,0 +1,285 @@
+package app
+
+import (
+	"bufio"
+	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/DevooKim/my-delivery/internal/mail"
+	"github.com/DevooKim/my-delivery/internal/push"
+	"github.com/DevooKim/my-delivery/internal/store"
+	"github.com/DevooKim/my-delivery/internal/track"
+)
+
+type world struct {
+	*App
+	file   string
+	events []string // 조회 서버가 돌려줄 기록. 비어 있으면 없는 송장
+	asked  int
+	sent   atomic.Int32
+	gone   bool
+	device push.Subscription
+}
+
+func newWorld(t *testing.T) *world {
+	w := &world{file: filepath.Join(t.TempDir(), "state.json")}
+	tracker := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		w.asked++
+		if len(w.events) == 0 {
+			fmt.Fprint(rw, `{"errors":[{"message":"Internal error","extensions":{"code":"INTERNAL"}}],"data":{"track":null}}`)
+			return
+		}
+		fmt.Fprintf(rw, `{"data":{"track":{"events":{"edges":[%s]}}}}`, strings.Join(w.events, ","))
+	}))
+	t.Cleanup(tracker.Close)
+	pushes := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		if w.gone {
+			rw.WriteHeader(http.StatusGone)
+			return
+		}
+		w.sent.Add(1)
+		rw.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(pushes.Close)
+
+	st, err := store.Open(w.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := push.NewKey()
+	browser, _ := ecdh.P256().GenerateKey(rand.Reader)
+	b64 := base64.RawURLEncoding.EncodeToString
+	w.device = push.Subscription{Endpoint: pushes.URL + "/me", P256dh: b64(browser.PublicKey().Bytes()), Auth: b64(make([]byte, 16))}
+	w.App = &App{
+		Store:  st,
+		Track:  &track.Client{URL: tracker.URL},
+		Push:   &push.Client{Key: key, Subject: "https://example.com", HTTP: pushes.Client()},
+		Static: fstest.MapFS{"index.html": {Data: []byte("홈")}},
+	}
+	st.Update(func(s *store.State) { s.Devices = append(s.Devices, w.device) })
+	return w
+}
+
+func (w *world) happen(code, place, text string) {
+	w.events = append(w.events, fmt.Sprintf(`{"node":{"time":%q,"description":%q,"status":{"code":%q},"location":{"name":%q}}}`,
+		time.Now().Add(time.Duration(len(w.events))*time.Second).Format(time.RFC3339), text, code, place))
+}
+
+func (w *world) get(number string) (d store.Delivery) {
+	w.Store.View(func(s *store.State) {
+		if found := s.Find(number); found != nil {
+			d = *found
+		}
+	})
+	return d
+}
+
+func parcel(number string, at time.Time) mail.Parcel {
+	return mail.Parcel{Carrier: "kr.cjlogistics", Courier: "CJ대한통운", Number: number, Item: "세라믹 드리퍼 02", Shop: "29CM", Subject: "발송 안내", At: at}
+}
+
+func TestDeliveryIsToldOncePerChange(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	told := func(what string, want int32) {
+		t.Helper()
+		if got := w.sent.Swap(0); got != want {
+			t.Errorf("%s: 알림 %d번, 기대 %d번", what, got, want)
+		}
+	}
+
+	w.register(ctx, parcel("500000000001", time.Now()))
+	told("새 메일, 아직 조회되지 않는 송장", 1)
+	w.register(ctx, parcel("500000000001", time.Now()))
+	told("같은 송장이 든 다른 메일", 0)
+	w.refresh(ctx)
+	told("조회 실패", 0)
+
+	w.happen("AT_PICKUP", "성남분당", "")
+	w.refresh(ctx)
+	told("집화", 1)
+	w.refresh(ctx)
+	told("변화 없음", 0)
+	w.happen("OUT_FOR_DELIVERY", "서울마포", "배송할 예정입니다.(13∼15시)")
+	w.refresh(ctx)
+	told("배달 출발", 1)
+	w.happen("ATTEMPT_FAIL", "서울마포", "고객부재")
+	w.refresh(ctx)
+	told("배달 실패", 1)
+	w.refresh(ctx)
+	told("배달 실패 그대로", 0)
+	w.happen("DELIVERED", "서울마포", "")
+	w.refresh(ctx)
+	told("배달 완료", 1)
+	asked := w.asked
+	w.refresh(ctx)
+	if w.asked != asked {
+		t.Error("받은 배송을 계속 조회한다")
+	}
+
+	again, err := store.Open(w.file) // 서버를 다시 켠 뒤
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.View(func(s *store.State) {
+		if d := s.Find("500000000001"); d == nil || d.Stage != store.Delivered || d.Steps[store.PickedUp].Place != "성남분당" || len(s.Devices) != 1 {
+			t.Errorf("저장된 상태: %+v", s)
+		}
+	})
+}
+
+func TestCoupangFollowsPromise(t *testing.T) {
+	day := func(d, h, m int) time.Time { return time.Date(2026, 12, d, h, m, 0, 0, store.KST) }
+	for _, c := range []struct {
+		by, now time.Time
+		want    int
+	}{
+		{day(31, 7, 0), day(30, 23, 59), store.Registered},
+		{day(31, 7, 0), day(31, 0, 0), store.OutForDelivery},
+		{day(31, 7, 0), day(31, 7, 0), store.Delivered},
+		{day(31, 23, 59), day(31, 23, 0), store.OutForDelivery}, // 시각 없이 날짜만 약속함
+	} {
+		d := &store.Delivery{Due: c.by.Format(time.DateOnly), Steps: [5]*store.Step{store.Delivered: {At: c.by}}}
+		if promised(d, c.now); d.Stage != c.want {
+			t.Errorf("약속 %v, 지금 %v: 단계 %d, 기대 %d", c.by, c.now, d.Stage, c.want)
+		}
+	}
+
+	w := newWorld(t)
+	p := parcel("1000000000001", time.Now())
+	p.Carrier, p.By, p.Slot = "", time.Now().Add(time.Hour).In(store.KST), "20시 전"
+	w.register(context.Background(), p)
+	w.refresh(context.Background())
+	if d := w.get(p.Number); d.Due != p.By.Format(time.DateOnly) || d.Slot != "20시 전" {
+		t.Errorf("등록: %+v", d)
+	}
+	if w.asked != 0 || w.sent.Load() != 0 {
+		t.Errorf("조회 %d번, 알림 %d번. 쿠팡은 둘 다 하지 않는다", w.asked, w.sent.Load())
+	}
+}
+
+func TestOldMailIsQuiet(t *testing.T) {
+	w := newWorld(t)
+	w.register(context.Background(), parcel("500000000001", time.Now().Add(-48*time.Hour)))
+	if w.sent.Load() != 0 || w.get("500000000001").Item == "" {
+		t.Error("처음 연결할 때 읽은 지난 메일은 알리지 않고 등록만 해야 한다")
+	}
+	w.register(context.Background(), parcel("500000000002", time.Now().Add(-40*24*time.Hour)))
+	w.refresh(context.Background())
+	if w.get("500000000002").Item != "" || w.get("500000000001").Item == "" {
+		t.Error("한 달 동안 소식이 없는 배송만 지워야 한다")
+	}
+}
+
+func TestGoneDeviceIsForgotten(t *testing.T) {
+	w := newWorld(t)
+	w.gone = true
+	w.notify(context.Background(), message{Title: "제목"})
+	w.Store.View(func(s *store.State) {
+		if len(s.Devices) != 0 {
+			t.Error("사라진 기기가 남아 있다")
+		}
+	})
+}
+
+func TestNews(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, store.KST)
+	at := func(place string) *store.Step { return &store.Step{At: now, Place: place} }
+	for _, c := range []struct {
+		d           store.Delivery
+		title, body string
+	}{
+		{store.Delivery{Stage: 1, Steps: [5]*store.Step{1: at("성남분당")}, Due: "2026-12-31"}, "택배사가 상품을 가져갔어요", "드리퍼 · 내일 도착 예정"},
+		{store.Delivery{Stage: 2, Steps: [5]*store.Step{2: at("옥천HUB")}, Due: "2026-12-29"}, "배송지로 이동 중이에요", "드리퍼 · 옥천HUB"},
+		{store.Delivery{Stage: 3, Steps: [5]*store.Step{3: at("서울마포")}, Slot: "13~15시"}, "오늘 13~15시에 도착해요", "드리퍼 · 배달 출발"},
+		{store.Delivery{Stage: 3, Steps: [5]*store.Step{3: {At: now.AddDate(0, 0, -1)}}, Slot: "13~15시"}, "배달을 시작했어요", "드리퍼"},
+		{store.Delivery{Stage: 3, Steps: [5]*store.Step{3: at("서울마포")}, Alert: "배달하지 못했어요", Note: "고객부재"}, "배달하지 못했어요", "드리퍼 · 고객부재"},
+		{store.Delivery{Stage: 4, Steps: [5]*store.Step{4: at("서울마포")}}, "도착했어요", "드리퍼 · 12:00"},
+		{store.Delivery{Stage: 4, Steps: [5]*store.Step{4: at("문 앞")}}, "문 앞에 도착했어요", "드리퍼 · 12:00"},
+	} {
+		c.d.Item = "드리퍼"
+		if m := news(&c.d, now); m.Title != c.title || m.Body != c.body {
+			t.Errorf("%q %q, 기대 %q %q", m.Title, m.Body, c.title, c.body)
+		}
+	}
+}
+
+func TestHTTP(t *testing.T) {
+	w := newWorld(t)
+	srv := httptest.NewServer(w.Handler())
+	defer srv.Close()
+
+	res, err := http.Get(srv.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	lines := bufio.NewScanner(res.Body)
+	next := func() (got struct{ Deliveries []store.Delivery }) {
+		for lines.Scan() {
+			if data, ok := strings.CutPrefix(lines.Text(), "data: "); ok {
+				json.Unmarshal([]byte(data), &got)
+				return got
+			}
+		}
+		t.Fatal("연결이 끊겼다")
+		return got
+	}
+	if got := next(); len(got.Deliveries) != 0 {
+		t.Errorf("처음: %+v", got)
+	}
+	w.register(context.Background(), parcel("500000000001", time.Now()))
+	if got := next(); len(got.Deliveries) != 1 || got.Deliveries[0].Number != "500000000001" {
+		t.Errorf("등록 뒤: %+v", got)
+	}
+
+	post := func(site, body string) int {
+		req, _ := http.NewRequest("POST", srv.URL+"/api/push", strings.NewReader(body))
+		req.Header.Set("Sec-Fetch-Site", site)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	good := fmt.Sprintf(`{"endpoint":"https://push.example/2","expirationTime":null,"keys":{"p256dh":%q,"auth":%q}}`, w.device.P256dh, w.device.Auth)
+	for _, c := range []struct {
+		site, body string
+		want       int
+	}{
+		{"same-origin", good, 204}, {"same-origin", good, 204}, // 앱을 열 때마다 다시 보낸다
+		{"cross-site", good, 403},
+		{"same-origin", `{"endpoint":"http://push.example/3"}`, 400}, {"same-origin", `엉뚱한 글`, 400},
+	} {
+		if got := post(c.site, c.body); got != c.want {
+			t.Errorf("%s %.40s: %d, 기대 %d", c.site, c.body, got, c.want)
+		}
+	}
+	w.Store.View(func(s *store.State) {
+		if len(s.Devices) != 2 {
+			t.Errorf("등록된 기기 %d대, 기대 2대", len(s.Devices))
+		}
+	})
+}
+
+func TestBrokenStateIsNotOverwritten(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	os.WriteFile(path, []byte(`{"deliveries": [`), 0o600)
+	if _, err := store.Open(path); err == nil {
+		t.Error("깨진 파일을 빈 상태로 여겼다")
+	}
+}
