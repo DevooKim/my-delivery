@@ -121,6 +121,9 @@ var alerts = map[string]string{
 	"EXCEPTION":            "확인이 필요해요",
 }
 
+// 조회 서버가 모르고 이름만 넘겨주는 Cainiao 기록. 분류(SC), 간선(LH), 통관(CC), 배달(GTMS, CW)
+var cainiao = regexp.MustCompile(`^(?:SC|LH|CC|GTMS|CW)_`)
+
 func stageOf(e Event) (int, bool) {
 	// 로젠과 우체국은 집화를 이동 중으로, 한진과 우체국은 물건을 받은 것을 접수로 준다
 	if strings.Contains(e.Name, "집하완료") || e.Code == "INFORMATION_RECEIVED" && strings.HasPrefix(e.Name, "접수") {
@@ -137,6 +140,11 @@ func stageOf(e Event) (int, bool) {
 		return store.OutForDelivery, true
 	case "DELIVERED":
 		return store.Delivered, true
+	case "UNKNOWN":
+		if e.Name == "PU_PICKUP_SUCCESS" {
+			return store.PickedUp, true
+		}
+		return store.InTransit, cainiao.MatchString(e.Name)
 	}
 	return 0, false
 }

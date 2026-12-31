@@ -96,6 +96,20 @@ func TestOverseasHasNoDue(t *testing.T) {
 	}
 }
 
+func TestCainiaoCodesTheTrackerDoesNotKnow(t *testing.T) {
+	d := delivery("cn.cainiao.global", "2026-12-31 22:00")
+	var events []Event
+	for _, c := range []struct {
+		name string
+		want int
+	}{{"GWMS_ACCEPT", store.Registered}, {"PU_PICKUP_SUCCESS", store.PickedUp}, {"SC_INBOUND_SUCCESS", store.InTransit}} {
+		events = append(events, Event{Code: "UNKNOWN", Name: c.name, At: at("2026-12-31 18:33")})
+		if Apply(d, events); d.Stage != c.want {
+			t.Errorf("%s: 단계 %d, 기대 %d", c.name, d.Stage, c.want)
+		}
+	}
+}
+
 func TestSlot(t *testing.T) {
 	for text, want := range map[string]string{
 		"배송할 예정입니다.(20~22시)":    "20~22시",
