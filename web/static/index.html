@@ -44,7 +44,13 @@
   --on-sky: #14181d; --on-sky-2: #4b483f; }
 
 * { box-sizing: border-box; margin: 0; }
-html { background: var(--desk); overscroll-behavior-y: none; }
+html { background: var(--desk); }
+/* 아이폰은 상태 표시줄 뒤와, 끝을 넘겨 당긴 자리를 페이지 바탕색으로 칠한다. 위는 하늘로, 아래는 종이로 잇는다. */
+@media (max-width: 480px) {
+  html { background: var(--top, var(--desk)); }
+  html:has(.app[data-ready]) { transition: background-color 1s var(--pan); }
+  body::before { content: ""; position: fixed; inset: 50% 0 0; z-index: -1; background: var(--paper); }
+}
 body {
   color: var(--ink);
   font: 400 15px/1.5 "Wanted Sans Variable", "Apple SD Gothic Neo", system-ui, sans-serif;
@@ -66,11 +72,11 @@ b { font-weight: 600; }
 
 /* ---------- 장면 ---------- */
 .scene { position: relative; z-index: 1; height: 312px; color: var(--on-sky); transition: color .8s; }
-/* 그림은 360px로 그렸다. 위쪽 48px는 휴대폰의 상태 표시줄 자리라 잘려 나간다. */
+/* 그림은 360px로 그렸다. 위쪽 48px는 화면 밖이다. 상태 표시줄 자리는 하늘의 첫 색으로 칠한 바탕이 대신한다. */
 .art { position: absolute; inset: auto 0 0; height: 360px; overflow: hidden; background: #8fa3ae; }
 .art > *, .art svg { position: absolute; }
 .sky, .sky i { inset: 0; position: absolute; }
-.sky { isolation: isolate; }
+.sky { top: 48px; isolation: isolate; }
 /* 나가는 하늘은 새 하늘이 다 덮을 때까지 남겨 둔다. 둘 다 반투명해지면 중간이 회색으로 죽는다. */
 .sky i { background: var(--sky); opacity: 0; transition: opacity 0s 1s; }
 [data-stage="0"] .sky [data-stage="0"], [data-stage="1"] .sky [data-stage="1"], [data-stage="2"] .sky [data-stage="2"],
@@ -278,13 +284,14 @@ mark::before { content: ""; position: absolute; z-index: -1; inset: 0 -4px; bord
 .info dd small { display: block; font-size: 14px; color: var(--ink-2); }
 .copy { min-width: 68px; height: 36px; padding: 0 12px; text-align: center; border-radius: 10px; background: var(--raise); font-size: 14px; font-weight: 500; transition: background-color .15s, transform .15s; }
 a.copy { display: grid; place-items: center; color: inherit; text-decoration: none; }
-.copy:hover, .tools > :hover { background: #e7eaec; }
-.copy:active, .tools > :active, .add button:active { transform: scale(.97); }
+.info > div[hidden] { display: none; }
+.copy:hover, .tools button:hover { background: #e7eaec; }
+.copy:active, .tools button:active, .add button:active { transform: scale(.97); }
 .remove { display: block; margin: 12px auto 0; padding: 12px 16px; font-size: 14px; color: var(--ink-3); }
 
 /* ---------- 직접 넣기 ---------- */
-.tools { margin: 24px 20px 0; display: flex; gap: 8px; }
-.tools > * { flex: 1; height: 44px; border-radius: 12px; background: var(--raise); color: var(--ink); font-size: 14px; font-weight: 500; line-height: 44px; text-align: center; text-decoration: none; transition: background-color .15s, transform .15s; }
+.tools { margin: 24px 20px 0; }
+.tools button { width: 100%; height: 44px; border-radius: 12px; background: var(--raise); font-size: 14px; font-weight: 500; text-align: center; transition: background-color .15s, transform .15s; }
 .add { width: 100%; max-width: 480px; margin: auto auto 0; padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); border: 0; border-radius: 24px 24px 0 0; color: var(--ink); background: var(--paper); }
 .add::backdrop { background: rgba(20, 24, 29, .45); }
 .add[open] { animation: rise .36s var(--ease); }
@@ -386,6 +393,7 @@ a.copy { display: grid; place-items: center; color: inherit; text-decoration: no
     </symbol>
 
     <pattern id="floors" width="13" height="9" patternUnits="userSpaceOnUse"><path fill="#a9c3cc" d="M0 0h10v5H0z"/></pattern>
+    <linearGradient id="ray" gradientUnits="userSpaceOnUse" x1="0" y1="48" x2="0" y2="170"><stop stop-color="#e9e5dc"/><stop offset="1" stop-color="#f4f0e7"/></linearGradient>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
     <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
     <symbol id="i-mail" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.970 5.700a1.940 1.940 0 0 1-2.060 0L2 7"/></symbol>
@@ -481,7 +489,7 @@ a.copy { display: grid; place-items: center; color: inherit; text-decoration: no
         <div class="place" style="--i:3">
           <svg viewBox="-45 0 480 360">
             <path fill="#e9e5dc" d="M-45 0h480v360H-45z"/>
-            <path fill="#f4f0e7" d="M-45 236L98 0h62L-45 338zM-45 360L172 0h62L30 338l-14 22z"/>
+            <path fill="url(#ray)" d="M-45 236L98 0h62L-45 338zM-45 360L172 0h62L30 338l-14 22z"/>
             <path fill="#c5d0c4" d="M-45 262h480v58H-45z"/><path fill="#b1beb1" d="M-45 260h480v3H-45z"/><path fill="#d2dbcf" d="M2 263h36L4 320h-36zM76 263h12L54 320H40z"/><path fill="#a9b5a8" d="M-45 314h480v6H-45z"/>
             <path fill="#c3c7c4" d="M240 116h114v204H240z"/><path fill="#a7adaa" d="M246 122h102v198H246z"/>
             <path fill="#4b6863" d="M249 125h96v195h-96z"/><path fill="#5a7973" d="M249 125h4v195h-4z"/><path fill="none" stroke="#3e5954" stroke-width="1.500" d="M265 182h66v44h-66zM265 238h66v62h-66z"/>
