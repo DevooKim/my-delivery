@@ -140,6 +140,29 @@ func TestAliExpressWaybillKnowsItsOrder(t *testing.T) {
 	}
 }
 
+func TestOverseas(t *testing.T) {
+	// 실제로 받은 Shopify 발송 메일의 짜임새다. 내용은 지어냈다
+	shipped := func(subject, line string) string {
+		return eml("Toy Shop <hello@toyshop.example>", subject, "text/html", `<h2>Your order is on the way</h2><p><a href="https://toyshop.example/_t/c/v3/x">View your order</a></p>
+			<p>`+line+`</p><h3>Items in this shipment</h3><table><tr><td><span>Toy Car&nbsp;×&nbsp;1</span><br/></td></tr><tr><td><span>Toy Boat&nbsp;×&nbsp;2</span></td></tr></table>`)
+	}
+	for _, c := range []struct{ name, mail, want string }{
+		{"택배사를 적음", shipped("A shipment from order TS1001 is on the way", `Royal Mail tracking number: <a href="https://toyshop.example/_t/c/v3/y">HW000000001GB</a>`), "17track|Royal Mail|HW000000001GB|Toy Car 외 1개|Toy Shop"},
+		{"택배사를 모름", shipped("Your order has shipped", `Your tracking number: 1z999aa10123456784`), "17track|해외 택배|1Z999AA10123456784|Toy Car 외 1개|Toy Shop"},
+		{"번호가 없음", shipped("Your order has shipped", `Tracking number: available-soon`), ""},
+		{"반품", shipped("Your return is on the way", `Royal Mail tracking number: HW000000001GB`), ""},
+	} {
+		parcels, _, err := Parse(strings.NewReader(c.mail), time.Now())
+		got := ""
+		for _, p := range parcels {
+			got += strings.Join([]string{p.Carrier, p.Courier, p.Number, p.Item, p.Shop}, "|")
+		}
+		if err != nil || got != c.want {
+			t.Errorf("%s: %q %v, 기대 %q", c.name, got, err, c.want)
+		}
+	}
+}
+
 func TestOrderWithoutWaybill(t *testing.T) {
 	for _, c := range []struct{ name, mail, want string }{
 		{"29CM", eml("29CM <no-reply@29cm.co.kr>", "[29CM] 감사합니다. 주문이 정상적으로 완료 되었습니다.", "text/html",
@@ -175,12 +198,14 @@ func TestOrderWithoutWaybill(t *testing.T) {
 
 func TestRead(t *testing.T) {
 	for text, want := range map[string]string{
-		"500000000001":         "|500000000001",
-		" 5000 0000 0001 ":     "|500000000001",
-		"600-0000-000000":      "|6000000000000",
-		"rr000000001cn":        "cn.cainiao.global|RR000000001CN",
-		"HW000000001GB":        "|",
-		"송장번호: 5000-0000-0001": "|500000000001",
+		"500000000001":       "|500000000001",
+		" 5000 0000 0001 ":   "|500000000001",
+		"600-0000-000000":    "|6000000000000",
+		"rr000000001cn":      "cn.cainiao.global|RR000000001CN",
+		"hw 0000 0000 1gb":   "17track|HW000000001GB",
+		"1Z999AA10123456784": "17track|1Z999AA10123456784",
+		"Royal Mail tracking number: HW000000001GB": "17track|HW000000001GB",
+		"송장번호: 5000-0000-0001":                      "|500000000001",
 		"[한진택배] 홍길동님, 상품이 발송되었습니다.\n▶ 상품명 : 양말\n▶ 송장번호 : 400000000005\n▶ 문의 1588-0011": "kr.hanjin|400000000005",
 		"내일 도착해요": "|",
 		"12345":   "|",

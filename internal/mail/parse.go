@@ -19,6 +19,7 @@ import (
 	"golang.org/x/net/html"
 
 	"github.com/DevooKim/my-delivery/internal/store"
+	"github.com/DevooKim/my-delivery/internal/track"
 )
 
 // Parcel은 메일에서 찾은 배송 하나다. 주문만 알리는 메일이면 Carrier가 비고 Number는 주문번호다.
@@ -47,6 +48,9 @@ type Choice struct {
 	Name string `json:"name"`
 }
 
+// Overseas는 위의 택배사가 아닌 해외 택배다. 17TRACK에 맡긴다.
+var Overseas = Choice{track.Overseas, "해외 택배"}
+
 // Choices는 송장번호 자릿수에 맞는 택배사를 준다. 번호가 비면 모두 준다.
 func Choices(number string) (all []Choice) {
 	for _, c := range couriers {
@@ -59,15 +63,19 @@ func Choices(number string) (all []Choice) {
 
 // Read는 사람이 붙여넣은 글에서 송장을 찾는다. 택배사 이름이 없으면 번호만 채운다.
 func Read(text string) (p Parcel) {
-	if found := find(tidy(text)); len(found) > 0 {
+	if found := append(find(tidy(text)), overseas(tidy(text))...); len(found) > 0 {
 		return found[0]
 	}
-	if n := postal.FindString(strings.ToUpper(text)); n != "" && !strings.HasSuffix(n, "GB") { // GB는 Royal Mail이라 조회할 곳이 없다
+	if n := postal.FindString(strings.ToUpper(text)); strings.HasSuffix(n, "GB") {
+		return Parcel{Carrier: Overseas.ID, Courier: "Royal Mail", Number: n}
+	} else if n != "" {
 		return Parcel{Carrier: "cn.cainiao.global", Courier: "알리 국제배송", Number: n}
 	}
 	bare := strings.NewReplacer(" ", "", "-", "", "\n", "")
-	if n := bare.Replace(text); numeric.MatchString(n) { // 번호만 넣었으면 띄어쓰기가 어떻든 받는다
+	if n := strings.ToUpper(bare.Replace(text)); numeric.MatchString(n) { // 번호만 넣었으면 띄어쓰기가 어떻든 받는다
 		return Parcel{Number: n}
+	} else if foreign.MatchString(n) { // 국내 송장번호에는 영문이 없다
+		return Parcel{Carrier: Overseas.ID, Courier: Overseas.Name, Number: n}
 	}
 	return Parcel{Number: bare.Replace(number.FindString(text))}
 }
@@ -96,7 +104,7 @@ var couriers = []courier{
 }
 
 var (
-	returning = regexp.MustCompile(`반품|환불|취소|수거|회수`)
+	returning = regexp.MustCompile(`반품|환불|취소|수거|회수|(?i:\b(?:return|refund|cancel))`)
 	shipping  = regexp.MustCompile(`배송|발송|출고|송장|택배`)
 
 	waybill = regexp.MustCompile(`(?i)송장|등기\s*번호|tracking`)
@@ -110,6 +118,12 @@ var (
 	aliLink   = regexp.MustCompile(`aliexpress\.com/\S*\bo_ids=(\d{16})`)
 	postal    = regexp.MustCompile(`\b[A-Z]{2}\d{9}[A-Z]{2}\b`)
 	numeric   = regexp.MustCompile(`^\d{9,14}$`)
+	foreign   = regexp.MustCompile(`^[A-Z]{1,4}\d[A-Z\d]{6,}\d[A-Z]{0,2}$|^\dZ[A-Z\d]{16}$`) // 뒤는 UPS
+
+	// 해외 쇼핑몰(Shopify)의 발송 메일. "Royal Mail tracking number: HW000000001GB", "Toy Car × 1"
+	shopify     = regexp.MustCompile(`(?im)^(.{0,40}?) ?tracking number ?: ?([A-Z\d-]{8,40})$`)
+	shopifyItem = regexp.MustCompile(`(?m)^(.+?) × \d+$`)
+	nobody      = regexp.MustCompile(`(?i)^(?:your|the|order|shipment|package|parcel)?$`) // 택배사 이름이 아닌 말
 
 	// 29CM, 무신사, 네이버페이의 주문 메일
 	orderNumber = regexp.MustCompile(`주문번호\s*[:：]?\s*([A-Z]*[\d-]{10,})`)
@@ -196,6 +210,9 @@ func Parse(r io.Reader, at time.Time) (parcels []Parcel, subject string, err err
 		if len(parcels) == 0 && (musinsa || strings.HasSuffix(host, "29cm.co.kr") || naver && strings.Contains(body, "배송지")) {
 			parcels = ordered(body, shop)
 		}
+		if len(parcels) == 0 {
+			parcels = overseas(body)
+		}
 	}
 	for i := range parcels {
 		p := &parcels[i]
@@ -272,6 +289,23 @@ func ordered(text, shop string) []Parcel {
 		names = append(names, item{m[2], text[m[2]:m[3]]})
 	}
 	return []Parcel{{Courier: shop, Number: order[1], Item: itemBetween(names, 0, len(text))}}
+}
+
+// overseas는 해외 쇼핑몰의 발송 메일에서 송장을 찾는다. 택배사 이름은 메일에 적힌 대로 보여 준다.
+func overseas(text string) []Parcel {
+	m := shopify.FindStringSubmatch(text)
+	if m == nil || !strings.ContainsAny(m[2], "0123456789") {
+		return nil
+	}
+	by := m[1]
+	if nobody.MatchString(by) {
+		by = Overseas.Name
+	}
+	var names []item
+	for _, i := range shopifyItem.FindAllStringSubmatchIndex(text, -1) {
+		names = append(names, item{i[2], text[i[2]:i[3]]})
+	}
+	return []Parcel{{Carrier: Overseas.ID, Courier: by, Number: strings.ToUpper(m[2]), Item: itemBetween(names, 0, len(text))}}
 }
 
 // coupang은 주문 확인 메일을 도착 약속이 다른 묶음마다 하나씩 나눈다.

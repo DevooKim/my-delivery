@@ -463,6 +463,45 @@ func TestAddByHand(t *testing.T) {
 	})
 }
 
+func TestOverseasNeedsKey(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	shipped := mail.Parcel{Carrier: track.Overseas, Courier: "Royal Mail", Number: "HW000000001GB", Item: "장난감", Shop: "Toy Shop", Subject: "on the way", At: time.Now()}
+	w.register(ctx, shipped)
+	if w.get(shipped.Number).Number != "" || strings.Contains(string(w.snapshot()), track.Overseas) {
+		t.Error("조회할 수 없는 해외 택배를 올리거나 고르게 했다")
+	}
+	if _, problem := w.identify(ctx, "HW000000001GB", ""); !strings.Contains(problem, "아직 조회할 수 없어요") {
+		t.Errorf("키가 없음: %q", problem)
+	}
+
+	reply := ""
+	w.Track.Seventeen = &track.Seventeen{Key: "key", HTTP: &http.Client{Transport: roundTrip(func() string { return reply })}}
+	reply = `{"code":0,"data":{"accepted":[],"rejected":[{"error":{"code":-18019903,"message":"Carrier cannot be detected."}}]}}`
+	if _, problem := w.identify(ctx, "HW000000001GB", ""); !strings.Contains(problem, "번호를 확인해 주세요") {
+		t.Errorf("모르는 번호: %q", problem)
+	}
+	reply = fmt.Sprintf(`{"code":0,"data":{"accepted":[{"track_info":{"latest_status":{"sub_status":"InTransit_Other"},"tracking":{"providers":[{"events":[{"time_utc":%q,"location":"Midlands"}]}]}}}]}}`, time.Now().UTC().Format(time.RFC3339))
+	if p, problem := w.identify(ctx, "HW000000001GB", ""); problem != "" || p.Courier != "Royal Mail" {
+		t.Errorf("%+v %q", p, problem)
+	}
+	if p, problem := w.identify(ctx, "5000 0000 0001", track.Overseas); problem != "" || p.Courier != "해외 택배" {
+		t.Errorf("사람이 해외 택배를 고름: %+v %q", p, problem)
+	}
+	w.register(ctx, shipped)
+	if d := w.get(shipped.Number); d.Stage != store.InTransit || d.Courier != "Royal Mail" || !strings.Contains(string(w.snapshot()), "해외 택배") {
+		t.Errorf("%+v", d)
+	}
+}
+
+type roundTrip func() string
+
+func (f roundTrip) RoundTrip(*http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	w.WriteString(f())
+	return w.Result(), nil
+}
+
 func TestBrokenStateIsNotOverwritten(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	os.WriteFile(path, []byte(`{"deliveries": [`), 0o600)

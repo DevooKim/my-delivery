@@ -98,6 +98,9 @@ func (a *App) Refresh(ctx context.Context) {
 
 // register는 처음 보는 송장을 등록한다. 방금 온 메일일 때만 알린다.
 func (a *App) register(ctx context.Context, p mail.Parcel) {
+	if p.Carrier == track.Overseas && a.Track.Seventeen == nil {
+		return // 영영 "출발 전"으로 남을 배송은 올리지 않는다
+	}
 	known := false
 	a.Store.View(func(s *store.State) { known = s.Find(p.Number) != nil })
 	if known {

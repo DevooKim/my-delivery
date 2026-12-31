@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -68,7 +70,7 @@ func (a *App) snapshot() (data []byte) {
 		data, _ = json.Marshal(map[string]any{
 			"browser":    a.BrowserURL,
 			"stuck":      a.stuck,
-			"couriers":   mail.Choices(""),
+			"couriers":   a.choices(),
 			"pushKey":    a.Push.Key.PublicKey(),
 			"mail":       a.boxes,
 			"deliveries": s.Deliveries,
@@ -120,18 +122,35 @@ func (a *App) add(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"number": d.Number})
 }
 
+// choices는 사람이 고를 수 있는 택배사다.
+func (a *App) choices() []mail.Choice {
+	if a.Track.Seventeen == nil {
+		return mail.Choices("")
+	}
+	return append(mail.Choices(""), mail.Overseas)
+}
+
 // identify는 붙여넣은 글에서 송장번호와 택배사를 알아낸다. 택배사를 모르면 최근 기록이 조회되는 곳을 찾는다.
 func (a *App) identify(ctx context.Context, text, carrier string) (p mail.Parcel, problem string) {
 	p = mail.Read(text)
 	if p.Number == "" {
 		return p, "송장번호를 찾지 못했어요. 번호를 확인해 주세요."
 	}
-	if carrier != "" {
-		i := slices.IndexFunc(mail.Choices(""), func(c mail.Choice) bool { return c.ID == carrier })
+	if all := a.choices(); carrier != "" && carrier != p.Carrier {
+		i := slices.IndexFunc(all, func(c mail.Choice) bool { return c.ID == carrier })
 		if i < 0 {
 			return p, "모르는 택배사예요."
 		}
-		p.Carrier, p.Courier = carrier, mail.Choices("")[i].Name
+		p.Carrier, p.Courier = carrier, all[i].Name
+	}
+	if p.Carrier == track.Overseas {
+		if a.Track.Seventeen == nil {
+			return p, "해외 택배는 아직 조회할 수 없어요."
+		}
+		if _, err := a.Track.Events(ctx, p.Carrier, p.Number); errors.Is(err, track.ErrRejected) {
+			log.Print(err)
+			return p, "17TRACK이 받지 않은 번호예요. 번호를 확인해 주세요."
+		}
 	}
 	if p.Carrier != "" {
 		return p, ""
