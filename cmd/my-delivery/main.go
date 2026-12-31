@@ -54,7 +54,7 @@ func run() error {
 	}
 	if browser := os.Getenv("COUPANG_BROWSER"); browser != "" {
 		c := &coupang.Client{URL: browser}
-		a.Coupang, a.LoginURL = c.Order, os.Getenv("COUPANG_LOGIN_URL")
+		a.Coupang, a.BrowserURL = c.Order, os.Getenv("COUPANG_LOGIN_URL")
 	}
 
 	gmail := mail.Account{Name: "Gmail", Addr: "imap.gmail.com:993", User: os.Getenv("GMAIL_USER"),

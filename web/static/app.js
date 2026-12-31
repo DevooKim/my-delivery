@@ -41,10 +41,13 @@ const dots = (...parts) => short(parts.filter(Boolean).join(' · '));
 const spaced = n => /\D/.test(n) ? n : n.length === 13 ? n.replace(/(.{5})(.{4})/, '$1 $2 ') : n.replace(/.{4}(?=.)/g, '$& ');
 
 const DOOR = /문\s?앞|경비실|관리실|택배함|소화전/; // 서버(internal/track)와 같은 목록
-// carrier가 없으면 쿠팡이 직접 배달한다. 주문 화면을 못 봤을 때(guess)는 주문 메일에 적힌 도착 약속만 안다
+// 주문만 알고 송장번호를 모르는 배송. 쿠팡은 도착 약속(by)이 있어 따로 본다
+const waiting = d => !d.carrier && !d.by;
+// 쿠팡이 직접 배달하면 carrier가 없다. 주문 화면을 못 봤을 때(guess)는 주문 메일에 적힌 도착 약속만 안다
 function headline(d) {
   const { at, place } = d.steps[d.stage] ?? {}, left = daysLeft(d);
   const promise = [arrival(d), d.slot, '도착'].filter(Boolean).join(' ');
+  if (waiting(d)) return ['송장 대기 중', dots(d.shop, '송장번호를 넣어 주세요')];
   if (d.guess) return [d.stage === 4 ? '도착했을 시간이에요' : promise, dots(d.courier, '주문 메일 기준')];
   if (d.alert) return [d.alert, dots(d.note || d.courier)];
   if (d.stage === 0 && d.carrier) return ['출발 준비 중', dots('송장 확인', d.courier)];
@@ -55,7 +58,7 @@ function headline(d) {
   if (d.stage === 3) return [d.slot ? `오늘 ${d.slot} 도착` : '오늘 도착', sub];
   return [`${arrival(d)} 도착 예정`, sub];
 }
-const eta = d => d.alert ? '확인 필요' : d.stage === 0 && d.carrier ? '출발 전' : d.stage === 4 ? day(d.steps[4].at) : daysLeft(d) < 0 ? '지연' : d.stage === 3 ? d.slot || '오늘' : arrival(d);
+const eta = d => waiting(d) ? '송장 대기' : d.alert ? '확인 필요' : d.stage === 0 && d.carrier ? '출발 전' : d.stage === 4 ? day(d.steps[4].at) : daysLeft(d) < 0 ? '지연' : d.stage === 3 ? d.slot || '오늘' : arrival(d);
 const when = (d, i) => {
   if (d.steps[i]) return `${day(d.steps[i].at)} ${clock(d.steps[i].at)}`;
   if (i < 4 || d.stage < 1 && d.carrier || d.alert || daysLeft(d) < 0) return '';
@@ -127,18 +130,24 @@ const lists = () => {
 };
 const home = () => `${heroId ? `<div class="tape" data-flip="tape"><div class="track"><i></i></div><div class="carry"><svg class="spool"><use href="#spool"/></svg></div>
     <ol>${STEP.map(s => `<li>${s}</li>`).join('')}</ol></div>` : ''}
-  <div id="notices">${noticeHTML}</div><div id="lists">${lists()}</div>`;
+  <div id="notices">${noticeHTML}</div><div id="lists">${lists()}</div><div class="tools" id="tools">${toolsHTML = tools()}</div>`;
+let toolsHTML = '';
+const tools = () => `<button data-add="">송장번호로 추가</button>${server?.browser ? `<a href="${esc(server.browser)}" target="_blank" rel="noopener">쿠팡 브라우저 열기</a>` : ''}`;
 const steps = d => `<div class="steps" data-flip="steps"><div class="rail"><i></i></div><div class="carry"><svg class="spool"><use href="#spool"/></svg></div>
     <ol>${[d.order ? '주문 확인' : STEP_FULL[0], ...STEP_FULL.slice(1)].map(s => `<li><b>${s}</b><time><span class="r"></span></time><span class="where"><span class="r"></span></span></li>`).join('')}</ol></div>`;
-const order = d => d.order.split('-')[0]; // 한 주문이 나뉘어 오면 둘째부터 -2가 붙는다
-const detail = d => `
-  ${d.guess ? '' : steps(d)}
+const detail = d => {
+  const coupang = d.shop === '쿠팡', order = coupang ? d.order.split('-')[0] : d.order; // 쿠팡 주문이 나뉘어 오면 둘째부터 -2가 붙는다
+  return `
+  ${d.guess || waiting(d) ? '' : steps(d)}
   <dl class="info" data-flip="info">
     <div><dt>상품</dt><dd>${esc(d.item)}</dd></div>
-    ${d.carrier ? `<div><dt>송장번호</dt><dd>${spaced(d.number)}<small>${d.courier}</small></dd><button class="copy" data-copy="${d.number}"><span class="r"><span>복사</span></span></button></div>` : ''}
-    ${d.order ? `<div><dt>주문번호</dt><dd>${order(d)}<small>${d.carrier ? '쿠팡' : esc(d.courier)}</small></dd><a class="copy" href="https://link.coupang.com/re/MYORDERDETAIL?pageKey=${order(d)}" target="_blank" rel="noopener">쿠팡에서 보기</a></div>` : ''}
-    <div><dt>가져온 메일</dt><dd>${esc(d.subject)}<small>${esc(d.shop)}</small></dd></div>
-  </dl>`;
+    ${d.carrier ? `<div><dt>송장번호</dt><dd>${spaced(d.number)}<small>${esc(d.courier)}</small></dd><button class="copy" data-copy="${esc(d.number)}"><span class="r"><span>복사</span></span></button></div>`
+      : d.guess || waiting(d) ? `<div><dt>송장번호</dt><dd>아직 몰라요<small>알게 되면 넣어 주세요</small></dd><button class="copy" data-add="${esc(d.number)}">넣기</button></div>` : ''}
+    ${d.order ? `<div><dt>주문번호</dt><dd>${esc(order)}<small>${esc(d.carrier ? d.shop : d.courier)}</small></dd>${coupang ? `<a class="copy" href="https://link.coupang.com/re/MYORDERDETAIL?pageKey=${order}" target="_blank" rel="noopener">쿠팡에서 보기</a>` : ''}</div>` : ''}
+    ${d.subject ? `<div><dt>가져온 메일</dt><dd>${esc(d.subject)}<small>${esc(d.shop)}</small></dd></div>` : ''}
+  </dl>
+  <button class="remove" data-remove="${esc(d.number)}">목록에서 지우기</button>`;
+};
 
 function paint() {
   const d = focus(), stage = d?.stage ?? 4;
@@ -186,8 +195,10 @@ function show(id) {
 const route = () => { const id = location.hash.slice(1); return find(id) ? id : null; };
 onhashchange = () => deliveries && show(route());
 sheet.onclick = async e => {
-  const target = e.target.closest('[data-id], [data-copy], [data-push]');
+  const target = e.target.closest('[data-id], [data-copy], [data-push], [data-add], [data-remove]');
   if (!target) return;
+  if ('add' in target.dataset) return openAdd(target.dataset.add);
+  if (target.dataset.remove) return remove(target.dataset.remove);
   if (target.dataset.id) { history.pushState({ fromHome: true }, '', `#${target.dataset.id}`); return show(target.dataset.id); }
   if ('push' in target.dataset) return enablePush();
   await navigator.clipboard.writeText(target.dataset.copy);
@@ -216,7 +227,7 @@ async function settle() {
     await opened;
     for (let next; keyOf(next = server.deliveries ?? []) !== shown;) {
       const fresh = deliveries ? next.filter(d => !find(d.number)) : [];
-      if (fresh.length === 1 && !openId && !route()) await readMail(fresh[0], next);
+      if (fresh.length === 1 && fresh[0].subject && !openId && !route()) await readMail(fresh[0], next); // 직접 넣은 배송은 메일이 없다
       else apply(next);
       shown = keyOf(next);
       localStorage.setItem('deliveries', JSON.stringify(next));
@@ -276,6 +287,7 @@ function connect() {
     offline = false;
     server = JSON.parse(e.data);
     if (!settling) watch();
+    if ($('tools') && toolsHTML !== tools()) $('tools').innerHTML = toolsHTML = tools();
     notices();
     settle();
   };
@@ -294,7 +306,7 @@ async function notices() {
   if (!server) return;
   const push = await pushState();
   const html = (server.mail ?? []).filter(m => m.error).map(m => notice(`${m.name} 메일을 확인할 수 없어요`, m.error)).join('')
-    + (server.login ? notice('쿠팡에 로그인해 주세요', '실제 배송 상태를 볼 수 있어요.', `<a href="${esc(server.login)}" target="_blank" rel="noopener">로그인</a>`) : '')
+    + (server.stuck ? notice('쿠팡 브라우저를 확인해 주세요', '로그인이 풀렸거나 쿠팡이 막았어요.', server.browser && `<a href="${esc(server.browser)}" target="_blank" rel="noopener">열기</a>`) : '')
     + (push === 'off' ? notice('배송 상태가 바뀌면 알려드릴게요', pushProblem, '<button data-push>알림 켜기</button>') : push === 'install' ? notice('알림을 받으려면 앱으로 추가해 주세요', '공유 버튼을 누르고 ‘홈 화면에 추가’를 고르세요.') : '');
   if (html === noticeHTML) return;
   noticeHTML = html;
@@ -327,6 +339,49 @@ async function enablePush() {
     pushProblem = '켜지 못했어요. 잠시 뒤 다시 눌러 주세요.';
   }
   notices();
+}
+
+/* ---------- 직접 넣기 ---------- */
+let adding = null; // 송장번호를 채울 주문. 없으면 새 배송이다
+function openAdd(id) {
+  adding = find(id) ?? null;
+  $('add-form').reset();
+  $('add-title').textContent = adding ? '송장번호 넣기' : '배송 추가';
+  $('add-item-label').hidden = !!adding;
+  $('add-problem').textContent = '';
+  $('add-carrier').replaceChildren(new Option('자동으로 찾기', ''), ...(server?.couriers ?? []).map(c => new Option(c.name, c.id)));
+  $('add').showModal();
+}
+$('add-cancel').onclick = () => $('add').close();
+$('add').onclick = e => { if (e.target === $('add')) $('add').close(); }; // 바깥을 누르면 닫는다
+$('add-form').onsubmit = async e => {
+  e.preventDefault();
+  const save = $('add-save');
+  save.disabled = true;
+  save.textContent = '찾는 중…';
+  $('add-problem').textContent = '';
+  try {
+    const res = await fetch('/api/deliveries', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: $('add-text').value, carrier: $('add-carrier').value, item: $('add-item').value, order: adding?.number ?? '' }) });
+    if (res.ok) {
+      const { number } = await res.json();
+      $('add').close();
+      if (adding) { // 주문번호로 열어 둔 화면을 송장번호로 이어서 보여 준다
+        history.replaceState(history.state, '', `#${number}`);
+        if (find(number)) show(route());
+      }
+    } else {
+      $('add-problem').textContent = await res.text();
+    }
+  } catch {
+    $('add-problem').textContent = '연결이 안 돼요. 잠시 뒤 다시 해 주세요.';
+  }
+  save.disabled = false;
+  save.textContent = '추가';
+};
+async function remove(id) {
+  if (!confirm('목록에서 지울까요?')) return;
+  const res = await fetch(`/api/deliveries/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => null);
+  if (res?.ok) $('back').click();
 }
 
 /* ---------- 시작 ---------- */

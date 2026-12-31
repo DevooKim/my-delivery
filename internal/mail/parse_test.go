@@ -124,6 +124,54 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestOrderWithoutWaybill(t *testing.T) {
+	for _, c := range []struct{ name, mail, want string }{
+		{"29CM", eml("29CM <no-reply@29cm.co.kr>", "[29CM] 감사합니다. 주문이 정상적으로 완료 되었습니다.", "text/html",
+			`<p>주문번호 <b>ORD20261231-0000001</b></p><p>주문내역</p><p>린넨 셔츠 [Navy]</p><p>옵션 : [SIZE]M</p><p>수량 : 1</p><p>30,000원</p><p>양말</p><p>옵션 : [SIZE]ONE</p><p>수량 : 1</p><p>5,000원</p><p>배송지 정보</p>`),
+			"29CM|ORD20261231-0000001|린넨 셔츠 [Navy] 외 1개"},
+		{"네이버페이", eml("네이버페이 <a@navercorp.com>", "[네이버페이] 결제하신 내역을 안내해드립니다.", "text/html",
+			`<p>주문번호</p><p>2026123100000001</p><p>배송정보</p><p>배송지</p><p>주문상품</p><p>유리컵</p><p>옵션 : 색상: 투명</p>`),
+			"네이버페이|2026123100000001|유리컵"},
+		{"배송이 없는 결제", eml("네이버페이 <a@navercorp.com>", "[네이버페이] 결제하신 내역을 안내해드립니다.", "text/html",
+			`<p>결제번호</p><p>20261231NP0000000001</p><p>주문상품</p><p>이용권</p><p>옵션 : 없음</p>`), ""},
+		{"취소", eml("네이버페이 <a@navercorp.com>", "[네이버페이] 취소하신 내역을 안내해드립니다.", "text/html",
+			`<p>주문번호</p><p>2026123100000001</p><p>배송지</p><p>유리컵</p><p>옵션 : 없음</p>`), ""},
+	} {
+		parcels, _, err := Parse(strings.NewReader(c.mail), time.Now())
+		got := ""
+		if len(parcels) == 1 {
+			p := parcels[0]
+			got = p.Courier + "|" + p.Number + "|" + p.Item
+			if p.Carrier != "" || !p.By.IsZero() {
+				t.Errorf("%s: %+v", c.name, p)
+			}
+		}
+		if err != nil || got != c.want || len(parcels) > 1 {
+			t.Errorf("%s: %q %v, 기대 %q", c.name, got, err, c.want)
+		}
+	}
+}
+
+func TestRead(t *testing.T) {
+	for text, want := range map[string]string{
+		"500000000001":         "|500000000001",
+		" 5000 0000 0001 ":     "|500000000001",
+		"600-0000-000000":      "|6000000000000",
+		"rr000000001cn":        "cn.cainiao.global|RR000000001CN",
+		"송장번호: 5000-0000-0001": "|500000000001",
+		"[한진택배] 홍길동님, 상품이 발송되었습니다.\n▶ 상품명 : 양말\n▶ 송장번호 : 400000000005\n▶ 문의 1588-0011": "kr.hanjin|400000000005",
+		"내일 도착해요": "|",
+		"12345":   "|",
+	} {
+		if p := Read(text); p.Carrier+"|"+p.Number != want {
+			t.Errorf("%q: %s|%s, 기대 %s", text, p.Carrier, p.Number, want)
+		}
+	}
+	if got := Choices("500000000001"); len(got) < 3 || got[0].Name != "CJ대한통운" {
+		t.Errorf("열두 자리: %+v", got)
+	}
+}
+
 func TestCoupang(t *testing.T) {
 	box := func(kind, promise string, items ...string) string {
 		s := "<p>" + kind + " 상품</p><p>" + promise + `</p><a href="https://track.example/L0/https:%2F%2Flink.coupang.com%2Fre%2FMYORDERDETAIL%3FpageKey=1000000000001/1/a">구매 상세정보 확인 &gt;</a>

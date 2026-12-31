@@ -1,14 +1,20 @@
 package app
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"slices"
+	"strings"
+	"time"
 
+	"github.com/DevooKim/my-delivery/internal/mail"
 	"github.com/DevooKim/my-delivery/internal/push"
 	"github.com/DevooKim/my-delivery/internal/store"
+	"github.com/DevooKim/my-delivery/internal/track"
 )
 
 // 메일에서 온 글자가 화면에 그려지므로 우리 파일이 아닌 스크립트는 막는다. 글꼴만 바깥에서 받는다.
@@ -21,8 +27,10 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
 	mux.HandleFunc("GET /api/events", a.events)
 	mux.HandleFunc("POST /api/push", a.subscribe)
+	mux.HandleFunc("POST /api/deliveries", a.add)
+	mux.HandleFunc("DELETE /api/deliveries/{number}", a.remove)
 	mux.Handle("GET /", http.FileServerFS(a.Static))
-	// 다른 사이트가 이 주소로 자기 알림 구독을 몰래 등록하지 못하게 한다
+	// 다른 사이트가 몰래 알림 구독을 등록하거나 배송을 고치지 못하게 한다
 	sameOrigin := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -56,19 +64,94 @@ func (a *App) events(w http.ResponseWriter, r *http.Request) {
 func (a *App) snapshot() (data []byte) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	login := ""
-	if a.loggedOut {
-		login = a.LoginURL
-	}
 	a.Store.View(func(s *store.State) {
 		data, _ = json.Marshal(map[string]any{
-			"login":      login, // 쿠팡에 다시 로그인할 주소
+			"browser":    a.BrowserURL,
+			"stuck":      a.stuck,
+			"couriers":   mail.Choices(""),
 			"pushKey":    a.Push.Key.PublicKey(),
 			"mail":       a.boxes,
 			"deliveries": s.Deliveries,
 		})
 	})
 	return data
+}
+
+// add는 사람이 넣은 송장을 등록한다. Order가 있으면 새로 만들지 않고 그 주문에 송장번호를 채운다.
+func (a *App) add(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Text, Carrier, Item, Order string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+		http.Error(w, "요청이 올바르지 않습니다", http.StatusBadRequest)
+		return
+	}
+	p, problem := a.identify(r.Context(), in.Text, in.Carrier)
+	if problem != "" {
+		http.Error(w, problem, http.StatusUnprocessableEntity)
+		return
+	}
+	d := store.Delivery{
+		Item: cmp.Or(strings.TrimSpace(in.Item), p.Item, p.Courier+" 배송"), Shop: "직접 추가",
+		Steps: [5]*store.Step{{At: time.Now(), Place: "직접 추가"}},
+	}
+	a.Store.View(func(s *store.State) {
+		if s.Find(p.Number) != nil {
+			problem = "이미 있는 송장번호예요."
+		} else if in.Order != "" {
+			if of := s.Find(in.Order); of != nil {
+				d = store.Delivery{Order: of.Order, Item: of.Item, Shop: of.Shop, Subject: of.Subject, Steps: [5]*store.Step{of.Steps[0]}}
+			} else {
+				problem = "주문을 찾지 못했어요. 목록에서 다시 골라 주세요."
+			}
+		}
+	})
+	if problem != "" {
+		http.Error(w, problem, http.StatusUnprocessableEntity)
+		return
+	}
+	d.Number, d.Carrier, d.Courier = p.Number, p.Carrier, p.Courier
+	a.lookup(r.Context(), &d) // 막 뽑은 송장은 아직 조회되지 않아도 등록한다
+	a.Store.Update(func(s *store.State) {
+		if saved := s.Find(in.Order); in.Order != "" && saved != nil {
+			*saved = d
+		} else if s.Find(d.Number) == nil {
+			s.Deliveries = append(s.Deliveries, &d)
+		}
+	})
+	json.NewEncoder(w).Encode(map[string]string{"number": d.Number})
+}
+
+// identify는 붙여넣은 글에서 송장번호와 택배사를 알아낸다. 택배사를 모르면 최근 기록이 조회되는 곳을 찾는다.
+func (a *App) identify(ctx context.Context, text, carrier string) (p mail.Parcel, problem string) {
+	p = mail.Read(text)
+	if p.Number == "" {
+		return p, "송장번호를 찾지 못했어요. 번호를 확인해 주세요."
+	}
+	if carrier != "" {
+		i := slices.IndexFunc(mail.Choices(""), func(c mail.Choice) bool { return c.ID == carrier })
+		if i < 0 {
+			return p, "모르는 택배사예요."
+		}
+		p.Carrier, p.Courier = carrier, mail.Choices("")[i].Name
+	}
+	if p.Carrier != "" {
+		return p, ""
+	}
+	for _, c := range mail.Choices(p.Number) {
+		events, _ := a.Track.Events(ctx, c.ID, p.Number)
+		if slices.ContainsFunc(events, func(e track.Event) bool { return time.Since(e.At) < keep }) {
+			p.Carrier, p.Courier = c.ID, c.Name
+			return p, ""
+		}
+	}
+	return p, "아직 조회되지 않는 번호예요. 택배사를 골라 주세요."
+}
+
+func (a *App) remove(w http.ResponseWriter, r *http.Request) {
+	number := r.PathValue("number")
+	a.Store.Update(func(s *store.State) {
+		s.Deliveries = slices.DeleteFunc(s.Deliveries, func(d *store.Delivery) bool { return d.Number == number })
+	})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // subscribe는 PushSubscription.toJSON()을 받는다. 앱을 열 때마다 오므로 같은 기기는 한 번만 둔다.

@@ -32,22 +32,22 @@ type Step struct {
 }
 
 type Delivery struct {
-	Number  string    `json:"number"`  // 송장번호. 쿠팡이 직접 배달하면 주문번호다. 배송을 구분하는 키로도 쓴다
-	Order   string    `json:"order"`   // 쿠팡 주문번호. 한 주문이 나뉘어 오면 둘째부터 -2가 붙는다
-	Carrier string    `json:"carrier"` // 조회 서버가 쓰는 택배사 ID. 쿠팡이 직접 배달하면 비어 있다
+	Number  string    `json:"number"`  // 송장번호. 아직 모르면 주문번호다. 배송을 구분하는 키로도 쓴다
+	Order   string    `json:"order"`   // 주문 메일로 알았을 때의 주문번호. 쿠팡 주문이 나뉘어 오면 둘째부터 -2가 붙는다
+	Carrier string    `json:"carrier"` // 조회 서버가 쓰는 택배사 ID. 쿠팡이 직접 배달하거나 송장을 모르면 비어 있다
 	Courier string    `json:"courier"`
 	Item    string    `json:"item"`
 	Shop    string    `json:"shop"`
 	Subject string    `json:"subject"`
 	Stage   int       `json:"stage"`
 	Steps   [5]*Step  `json:"steps"`
-	Due     string    `json:"due"`     // 집화일로 추정했거나 쿠팡이 약속한 도착 예정일. 2006-01-02
-	Slot    string    `json:"slot"`    // 택배사나 쿠팡이 알려 준 도착 시간대. 14~16시, 20시 전
-	By      time.Time `json:"by"`      // 쿠팡이 약속한 도착 시각
-	Guess   bool      `json:"guess"`   // 쿠팡 주문 화면을 못 봐서 약속으로 짐작한 단계다
-	Alert   string    `json:"alert"`   // 배달 실패처럼 사람이 봐야 하는 일
-	Note    string    `json:"note"`    // Alert의 자세한 내용
-	Checked time.Time `json:"checked"` // 마지막으로 조회에 성공한 때
+	Due     string    `json:"due"`         // 집화일로 추정했거나 쿠팡이 약속한 도착 예정일. 2006-01-02
+	Slot    string    `json:"slot"`        // 택배사나 쿠팡이 알려 준 도착 시간대. 14~16시, 20시 전
+	By      time.Time `json:"by,omitzero"` // 쿠팡이 약속한 도착 시각. 다른 쇼핑몰이면 없다
+	Guess   bool      `json:"guess"`       // 쿠팡 주문 화면을 못 봐서 약속으로 짐작한 단계다
+	Alert   string    `json:"alert"`       // 배달 실패처럼 사람이 봐야 하는 일
+	Note    string    `json:"note"`        // Alert의 자세한 내용
+	Checked time.Time `json:"checked"`     // 마지막으로 조회에 성공한 때
 }
 
 // Last는 마지막 소식이 있던 때다.
@@ -73,7 +73,7 @@ type State struct {
 	VAPID      string              `json:"vapid"`
 }
 
-// Find는 송장번호나 쿠팡 주문번호로 찾는다.
+// Find는 송장번호나 주문번호로 찾는다.
 func (s *State) Find(number string) *Delivery {
 	for _, d := range s.Deliveries {
 		if d.Number == number || d.Order == number {

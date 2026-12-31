@@ -24,11 +24,11 @@ import (
 
 const (
 	every = 30 * time.Minute // 같은 주문 화면을 다시 여는 간격
-	retry = 10 * time.Minute // 로그인이 풀렸을 때 다시 확인하는 간격
+	retry = 10 * time.Minute // 막혔을 때 다시 확인하는 간격
 )
 
-// ErrLogin은 사람이 브라우저에서 다시 로그인해야 한다는 뜻이다.
-var ErrLogin = errors.New("쿠팡 로그인이 풀렸다")
+// ErrStuck은 로그인이 풀렸거나 쿠팡이 막아서 사람이 브라우저를 봐야 한다는 뜻이다.
+var ErrStuck = errors.New("쿠팡 브라우저에 로그인이 풀렸거나 쿠팡이 막았다")
 
 // Box는 한 주문에서 함께 오는 묶음이다. 순서는 주문 화면과 같다.
 type Box struct {
@@ -43,9 +43,9 @@ type Box struct {
 type Client struct {
 	URL string // http://browser:9223
 
-	mu        sync.Mutex
-	seen      map[string]visit
-	loggedOut time.Time
+	mu    sync.Mutex
+	seen  map[string]visit
+	stuck time.Time
 }
 
 type visit struct {
@@ -61,12 +61,12 @@ func (c *Client) Order(ctx context.Context, id string) ([]Box, error) {
 	if v, ok := c.seen[id]; ok && time.Since(v.at) < every {
 		return v.boxes, v.err
 	}
-	if time.Since(c.loggedOut) < retry {
-		return nil, ErrLogin
+	if time.Since(c.stuck) < retry {
+		return nil, ErrStuck
 	}
 	boxes, err := c.read(ctx, id)
-	if errors.Is(err, ErrLogin) {
-		c.loggedOut = time.Now()
+	if errors.Is(err, ErrStuck) {
+		c.stuck = time.Now()
 		return nil, err
 	}
 	if c.seen == nil {
@@ -163,7 +163,7 @@ func evaluate(ws *websocket.Conn, id int, js string) (*page, error) {
 
 // page는 order.js가 주는 값이다.
 type page struct {
-	Login bool
+	Stuck bool
 	Error string
 	Boxes []struct {
 		Invoice, Courier, Message string
@@ -176,8 +176,8 @@ type page struct {
 }
 
 func (p *page) boxes() (boxes []Box, err error) {
-	if p.Login {
-		return nil, ErrLogin
+	if p.Stuck {
+		return nil, ErrStuck
 	}
 	if p.Error != "" {
 		return nil, fmt.Errorf("쿠팡 주문을 읽지 못함: %s", p.Error)

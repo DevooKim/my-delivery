@@ -21,12 +21,12 @@ import (
 	"github.com/DevooKim/my-delivery/internal/store"
 )
 
-// Parcel은 메일에서 찾은 배송 하나다. 쿠팡은 송장이 없어서 Carrier가 비고, Number는 주문번호다.
+// Parcel은 메일에서 찾은 배송 하나다. 주문만 알리는 메일이면 Carrier가 비고 Number는 주문번호다.
 type Parcel struct {
 	Carrier, Courier, Number string
 	Item, Shop, Subject      string
 	At                       time.Time // 메일을 받은 때
-	By                       time.Time // 쿠팡이 약속한 도착 시각
+	By                       time.Time // 쿠팡이 약속한 도착 시각. 다른 쇼핑몰은 비어 있다
 	Slot                     string    // 약속에 시각이 있을 때만. "20시 전"
 }
 
@@ -38,6 +38,37 @@ type courier struct {
 
 func (c *courier) fits(number string) bool {
 	return len(c.digits) == 0 || slices.Contains(c.digits, len(number))
+}
+
+// Choice는 사람이 고를 수 있는 택배사다.
+type Choice struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Choices는 송장번호 자릿수에 맞는 택배사를 준다. 번호가 비면 모두 준다.
+func Choices(number string) (all []Choice) {
+	for _, c := range couriers {
+		if number == "" || slices.Contains(c.digits, len(number)) {
+			all = append(all, Choice{c.id, c.name})
+		}
+	}
+	return all
+}
+
+// Read는 사람이 붙여넣은 글에서 송장을 찾는다. 택배사 이름이 없으면 번호만 채운다.
+func Read(text string) (p Parcel) {
+	if found := find(tidy(text)); len(found) > 0 {
+		return found[0]
+	}
+	if n := postal.FindString(strings.ToUpper(text)); n != "" {
+		return Parcel{Carrier: "cn.cainiao.global", Courier: "알리 국제배송", Number: n}
+	}
+	bare := strings.NewReplacer(" ", "", "-", "", "\n", "")
+	if n := bare.Replace(text); numeric.MatchString(n) { // 번호만 넣었으면 띄어쓰기가 어떻든 받는다
+		return Parcel{Number: n}
+	}
+	return Parcel{Number: bare.Replace(number.FindString(text))}
 }
 
 // Courier는 이름과 송장번호에 맞는 택배사의 조회 ID와 이름을 찾는다. 모르는 택배사면 비어 있다.
@@ -60,6 +91,7 @@ var couriers = []courier{
 	{"kr.kdexp", "경동택배", nil, regexp.MustCompile(`(?i)경동택배|kdexp\.com`)},
 	{"kr.daesin", "대신택배", []int{13}, regexp.MustCompile(`(?i)대신택배|ds3211`)},
 	{"kr.cvsnet", "GS25 편의점택배", []int{10, 12}, regexp.MustCompile(`(?i)GS\s*(?:25)?\s*편의점\s*택배|GS\s*Postbox|cvsnet`)},
+	{"cn.cainiao.global", "알리 국제배송", nil, regexp.MustCompile(`(?i)cainiao`)},
 }
 
 var (
@@ -74,6 +106,12 @@ var (
 	otherNumber = regexp.MustCompile(`(?:(?:주문|결제|승인|등록|신고|계좌|카드|상품|고객|회원|예약|문의)\s*(?:번호|코드)|(?:전화|팩스|연락처|휴대폰|고객센터)\s*(?:번호)?)\s*[:：]?\s*$`)
 	// 알리 메일의 제목에 적힌 송장번호. 16자리는 주문번호다
 	aliNumber = regexp.MustCompile(`\b(?:[A-Z]{2}\d{9}[A-Z]{2}|\d{10,14})\b`)
+	postal    = regexp.MustCompile(`\b[A-Z]{2}\d{9}[A-Z]{2}\b`)
+	numeric   = regexp.MustCompile(`^\d{9,14}$`)
+
+	// 29CM와 네이버페이의 주문 메일
+	orderNumber = regexp.MustCompile(`주문번호\s*[:：]?\s*([A-Z]*[\d-]{10,})`)
+	orderItem   = regexp.MustCompile(`(?m)^(.+)\n옵션 ?:`)
 
 	coupangOrder = regexp.MustCompile(`coupang\.com/\S*pageKey=(\d+)`)
 	// "로켓배송 상품" 다음 줄에 "내일(월) 12/28 새벽 7시 전 도착 보장"
@@ -133,7 +171,9 @@ func Parse(r io.Reader, at time.Time) (parcels []Parcel, subject string, err err
 			parcels = []Parcel{{Carrier: "cn.cainiao.global", Courier: "알리 국제배송", Number: n, Item: itemBetween(items(body), 0, len(body))}}
 		}
 	default:
-		parcels = find(body)
+		if parcels = find(body); len(parcels) == 0 && (strings.HasSuffix(host, "29cm.co.kr") || strings.HasSuffix(host, "navercorp.com")) {
+			parcels = ordered(body, shop)
+		}
 	}
 	for i := range parcels {
 		p := &parcels[i]
@@ -197,6 +237,19 @@ func plain(r io.Reader) string {
 			}
 		}
 	}
+}
+
+// ordered는 송장 없이 주문만 알리는 메일에서 주문번호와 상품을 찾는다. 송장번호는 나중에 사람이 넣는다.
+func ordered(text, shop string) []Parcel {
+	order := orderNumber.FindStringSubmatch(text)
+	if order == nil || !strings.Contains(text, "배송지") { // 기부나 이용권 결제에는 배송지가 없다
+		return nil
+	}
+	var names []item
+	for _, m := range orderItem.FindAllStringSubmatchIndex(text, -1) {
+		names = append(names, item{m[2], text[m[2]:m[3]]})
+	}
+	return []Parcel{{Courier: shop, Number: order[1], Item: itemBetween(names, 0, len(text))}}
 }
 
 // coupang은 주문 확인 메일을 도착 약속이 다른 묶음마다 하나씩 나눈다.

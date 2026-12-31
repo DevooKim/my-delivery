@@ -94,9 +94,9 @@ func TestOrder(t *testing.T) {
 func TestOrderFailures(t *testing.T) {
 	b := newBrowser(t)
 	c := &Client{URL: b.URL}
-	b.answers = []string{`{"login":true}`}
-	for _, id := range []string{order, "1000000000002"} { // 로그인이 풀렸으면 다른 주문도 열어 보지 않는다
-		if _, err := c.Order(context.Background(), id); !errors.Is(err, ErrLogin) {
+	b.answers = []string{`{"stuck":true}`}
+	for _, id := range []string{order, "1000000000002"} { // 막혔으면 다른 주문도 열어 보지 않는다
+		if _, err := c.Order(context.Background(), id); !errors.Is(err, ErrStuck) {
 			t.Errorf("%s: %v", id, err)
 		}
 	}
@@ -105,13 +105,13 @@ func TestOrderFailures(t *testing.T) {
 	}
 
 	c = &Client{URL: b.URL}
-	b.answers = []string{`{"error":"mc.coupang.com Access Denied"}`}
-	if _, err := c.Order(context.Background(), order); err == nil || !strings.Contains(err.Error(), "Access Denied") {
-		t.Errorf("막힌 화면: %v", err)
+	b.answers = []string{`{"error":"mc.coupang.com 주문 없음"}`}
+	if _, err := c.Order(context.Background(), order); err == nil || !strings.Contains(err.Error(), "주문 없음") {
+		t.Errorf("읽을 수 없는 화면: %v", err)
 	}
 
 	b.Close()
-	if _, err := (&Client{URL: b.URL}).Order(context.Background(), order); err == nil || errors.Is(err, ErrLogin) {
+	if _, err := (&Client{URL: b.URL}).Order(context.Background(), order); err == nil || errors.Is(err, ErrStuck) {
 		t.Errorf("꺼진 브라우저: %v", err)
 	}
 }

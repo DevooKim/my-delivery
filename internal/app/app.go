@@ -22,8 +22,9 @@ import (
 )
 
 const (
-	every = 10 * time.Minute    // 배송 중인 송장을 다시 조회하는 간격
-	keep  = 30 * 24 * time.Hour // 이 동안 소식이 없으면 목록에서 지운다
+	every  = 10 * time.Minute    // 배송 중인 송장을 다시 조회하는 간격
+	keep   = 30 * 24 * time.Hour // 이 동안 소식이 없으면 목록에서 지운다
+	unsent = 14 * 24 * time.Hour // 주문만 알고 송장번호를 넣지 않은 배송은 이만큼만 둔다
 )
 
 type App struct {
@@ -33,12 +34,12 @@ type App struct {
 	Static fs.FS
 
 	// 쿠팡 주문에 든 묶음을 읽는다. 로그인해 둔 브라우저가 없으면 nil이다
-	Coupang  func(ctx context.Context, order string) ([]coupang.Box, error)
-	LoginURL string // 그 브라우저에 사람이 로그인하는 주소
+	Coupang    func(ctx context.Context, order string) ([]coupang.Box, error)
+	BrowserURL string // 그 브라우저를 사람이 여는 주소
 
-	mu        sync.Mutex
-	boxes     []*mailbox
-	loggedOut bool // 쿠팡에 다시 로그인해야 한다
+	mu    sync.Mutex
+	boxes []*mailbox
+	stuck bool // 사람이 쿠팡 브라우저를 봐야 한다
 }
 
 // mailbox는 화면에 보일 메일 계정의 상태다.
@@ -129,10 +130,10 @@ func (a *App) coupang(ctx context.Context, d *store.Delivery) {
 	if a.Coupang != nil {
 		var err error
 		boxes, err = a.Coupang(ctx, order)
-		out := errors.Is(err, coupang.ErrLogin)
+		stuck := errors.Is(err, coupang.ErrStuck)
 		a.mu.Lock()
-		again := out && a.loggedOut
-		a.loggedOut = out
+		again := stuck && a.stuck
+		a.stuck = stuck
 		a.mu.Unlock()
 		if err != nil && !again {
 			log.Print(err)
@@ -171,7 +172,10 @@ func promised(d *store.Delivery, now time.Time) {
 // lookup은 조회에 성공했을 때만 d를 고친다.
 func (a *App) lookup(ctx context.Context, d *store.Delivery) bool {
 	if d.Carrier == "" {
-		if a.coupang(ctx, d); d.Carrier == "" {
+		if !d.By.IsZero() {
+			a.coupang(ctx, d)
+		}
+		if d.Carrier == "" {
 			return true
 		}
 	}
@@ -190,7 +194,12 @@ func (a *App) lookup(ctx context.Context, d *store.Delivery) bool {
 func (a *App) refresh(ctx context.Context) {
 	var active []store.Delivery
 	expired := false
-	old := func(d *store.Delivery) bool { return time.Since(d.Last()) > keep }
+	old := func(d *store.Delivery) bool {
+		if d.Carrier == "" && d.By.IsZero() {
+			return time.Since(d.Last()) > unsent
+		}
+		return time.Since(d.Last()) > keep
+	}
 	a.Store.View(func(s *store.State) {
 		expired = slices.ContainsFunc(s.Deliveries, old)
 		for _, d := range s.Deliveries {
@@ -202,9 +211,9 @@ func (a *App) refresh(ctx context.Context) {
 	if expired {
 		a.Store.Update(func(s *store.State) { s.Deliveries = slices.DeleteFunc(s.Deliveries, old) })
 	}
-	if !slices.ContainsFunc(active, func(d store.Delivery) bool { return d.Carrier == "" }) {
+	if !slices.ContainsFunc(active, func(d store.Delivery) bool { return d.Carrier == "" && !d.By.IsZero() }) {
 		a.mu.Lock()
-		a.loggedOut = false // 볼 주문이 없으면 로그인하라고 하지 않는다
+		a.stuck = false // 볼 주문이 없으면 브라우저를 보라고 하지 않는다
 		a.mu.Unlock()
 	}
 	for _, d := range active {

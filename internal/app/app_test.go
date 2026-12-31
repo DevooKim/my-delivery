@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -183,7 +184,7 @@ func TestCoupangOrderPage(t *testing.T) {
 		}
 		return boxes, problem
 	}
-	w.LoginURL = "https://login.example"
+	stuck := func() bool { return strings.Contains(string(w.snapshot()), `"stuck":true`) }
 	endOfDay := time.Date(now.In(store.KST).Year(), now.In(store.KST).Month(), now.In(store.KST).Day(), 23, 59, 0, 0, store.KST)
 	for _, number := range []string{"1000000000001", "1000000000001-2"} {
 		p := parcel(number, now)
@@ -191,9 +192,9 @@ func TestCoupangOrderPage(t *testing.T) {
 		w.register(ctx, p)
 	}
 
-	problem = coupang.ErrLogin
+	problem = coupang.ErrStuck
 	w.refresh(ctx)
-	if d := w.get("1000000000001"); !d.Guess || d.Stage != store.Registered || !strings.Contains(string(w.snapshot()), `"login":"https://login.example"`) {
+	if d := w.get("1000000000001"); !d.Guess || d.Stage != store.Registered || !stuck() {
 		t.Errorf("로그인이 풀림: %+v %s", d, w.snapshot())
 	}
 
@@ -212,7 +213,7 @@ func TestCoupangOrderPage(t *testing.T) {
 	if d := w.get("1000000000001-2"); d.Number != "500000000001" || d.Carrier != "kr.cjlogistics" || d.Courier != "CJ대한통운" || d.Stage != store.PickedUp || d.Slot != "" {
 		t.Errorf("일반 택배로 넘김: %+v", d)
 	}
-	if strings.Contains(string(w.snapshot()), "login.example") {
+	if stuck() {
 		t.Error("로그인했는데 안내가 남아 있다")
 	}
 	w.register(ctx, mail.Parcel{Number: "1000000000001-2", By: endOfDay, At: now})
@@ -226,7 +227,7 @@ func TestCoupangOrderPage(t *testing.T) {
 	}
 
 	// 다시 막히면 본 데서부터 약속으로 짐작한다
-	boxes, problem = nil, coupang.ErrLogin
+	boxes, problem = nil, coupang.ErrStuck
 	w.refresh(ctx)
 	if d := w.get("1000000000001"); !d.Guess || d.Stage != store.InTransit || w.sent.Load() != 0 {
 		t.Errorf("다시 막힘: %+v", d)
@@ -335,6 +336,75 @@ func TestHTTP(t *testing.T) {
 	w.Store.View(func(s *store.State) {
 		if len(s.Devices) != 2 {
 			t.Errorf("등록된 기기 %d대, 기대 2대", len(s.Devices))
+		}
+	})
+}
+
+func TestAddByHand(t *testing.T) {
+	w := newWorld(t)
+	srv := httptest.NewServer(w.Handler())
+	defer srv.Close()
+	call := func(method, path, body string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		reply, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(reply)
+	}
+	add := func(body string, want int, contains string) {
+		t.Helper()
+		if code, reply := call("POST", "/api/deliveries", body); code != want || !strings.Contains(reply, contains) {
+			t.Errorf("%s: %d %s, 기대 %d %s", body, code, reply, want, contains)
+		}
+	}
+
+	// 아직 조회되지 않는 번호는 택배사를 골라야 등록된다
+	add(`{"text":"내일 와요"}`, 422, "송장번호를 찾지 못했어요")
+	add(`{"text":"5000 0000 0001"}`, 422, "택배사를 골라 주세요")
+	add(`{"text":"5000 0000 0001","carrier":"없는 택배사"}`, 422, "모르는 택배사")
+	add(`{"text":"5000 0000 0001","carrier":"kr.cjlogistics","item":" 양말 "}`, 200, `"500000000001"`)
+	add(`{"text":"[한진택배] 송장번호 500000000001"}`, 422, "이미 있는")
+	if d := w.get("500000000001"); d.Item != "양말" || d.Courier != "CJ대한통운" || d.Shop != "직접 추가" {
+		t.Errorf("%+v", d)
+	}
+
+	// 조회되는 번호는 택배사를 몰라도 된다
+	w.happen("AT_PICKUP", "성남분당", "")
+	add(`{"text":"500000000003"}`, 200, "500000000003")
+	if d := w.get("500000000003"); d.Stage != store.PickedUp || d.Item != "CJ대한통운 배송" {
+		t.Errorf("%+v", d)
+	}
+
+	// 주문만 아는 배송에 송장번호를 채운다
+	w.register(context.Background(), mail.Parcel{Courier: "29CM", Number: "ORD20261231-0000001", Item: "린넨 셔츠", Shop: "29CM", Subject: "주문 완료", At: time.Now()})
+	if w.sent.Load() != 0 {
+		t.Error("직접 넣은 것이나 주문만 아는 것을 알렸다")
+	}
+	w.refresh(context.Background())
+	w.sent.Store(0) // 처음 넣은 양말은 그사이 집화됐다
+	if d := w.get("ORD20261231-0000001"); d.Stage != store.Registered || d.Guess || d.Due != "" {
+		t.Errorf("송장 대기: %+v", d)
+	}
+	add(`{"text":"한진택배 400000000005","order":"ORD20261231-0000001"}`, 200, "400000000005")
+	if d := w.get("400000000005"); d.Item != "린넨 셔츠" || d.Order != "ORD20261231-0000001" || d.Carrier != "kr.hanjin" || d.Stage != store.PickedUp {
+		t.Errorf("%+v", d)
+	}
+	add(`{"text":"한진택배 400000000006","order":"없는 주문"}`, 422, "주문을 찾지 못했어요")
+	if w.sent.Load() != 0 {
+		t.Error("송장번호를 채운 것을 알렸다")
+	}
+
+	if code, _ := call("DELETE", "/api/deliveries/500000000001", ""); code != 204 || w.get("500000000001").Number != "" {
+		t.Errorf("지우기: %d", code)
+	}
+	w.Store.View(func(s *store.State) {
+		if len(s.Deliveries) != 2 {
+			t.Errorf("%d건 남음", len(s.Deliveries))
 		}
 	})
 }
