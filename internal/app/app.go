@@ -49,20 +49,20 @@ type mailbox struct {
 	Error   string    `json:"error"`
 }
 
-// Watch는 메일 계정을 지켜보며 새 송장을 등록한다. ctx가 끝나면 멈춘다.
-func (a *App) Watch(ctx context.Context, acc mail.Account) {
-	box := &mailbox{Name: acc.Name}
+// Watch는 Gmail을 지켜보며 새 송장을 등록한다. ctx가 끝나면 멈춘다.
+func (a *App) Watch(ctx context.Context, credentials string) {
+	box := &mailbox{Name: "Gmail"}
 	a.mu.Lock()
 	a.boxes = append(a.boxes, box)
 	a.mu.Unlock()
-	w := mail.Watcher{
-		Account: acc,
-		Load: func(name string) (c store.Cursor) {
-			a.Store.View(func(s *store.State) { c = s.Cursors[acc.Name+"/"+name] })
-			return c
+	g := mail.Gmail{
+		File: credentials,
+		Load: func() (at string) {
+			a.Store.View(func(s *store.State) { at = s.Gmail })
+			return at
 		},
-		Save: func(name string, c store.Cursor) {
-			a.Store.Update(func(s *store.State) { s.Cursors[acc.Name+"/"+name] = c })
+		Save: func(at string) {
+			a.Store.Update(func(s *store.State) { s.Gmail = at })
 		},
 		Found: func(p mail.Parcel) { a.register(ctx, p) },
 		Checked: func(err error) {
@@ -71,7 +71,7 @@ func (a *App) Watch(ctx context.Context, acc mail.Account) {
 			case err == nil:
 				box.Checked, box.Error = time.Now(), ""
 			case mail.Refused(err):
-				box.Error = "로그인하지 못했어요. 앱 비밀번호를 확인해 주세요."
+				box.Error = "Google 인증이 끊겼어요. 다시 승인해 주세요."
 			default:
 				box.Error = "메일 서버에 연결하지 못했어요. 1분마다 다시 시도할게요."
 			}
@@ -79,7 +79,7 @@ func (a *App) Watch(ctx context.Context, acc mail.Account) {
 			a.Store.Wake()
 		},
 	}
-	w.Run(ctx)
+	g.Run(ctx)
 }
 
 // Refresh는 배송 중인 송장을 10분마다 다시 조회한다.

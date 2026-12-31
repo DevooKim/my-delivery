@@ -3,7 +3,7 @@
 메일에서 송장번호를 찾아 배송 상태를 보여 주고, 상태가 바뀌면 푸시로 알리는 개인용 PWA.
 Go 서버 하나에 화면(빌드 과정 없는 HTML, CSS, JS)이 들어 있다.
 
-- **메일 감지**: Gmail을 IMAP으로 1분마다 확인한다. 읽기 전용으로 열어서 읽음 표시를 바꾸지 않고, 본문은 저장하지 않는다. 처음 연결하면 지난 14일을 거슬러 읽는다.
+- **메일 감지**: Gmail API로 새 메일을 1분마다 확인한다. 읽기 권한(`gmail.readonly`)만 쓰고, 본문은 저장하지 않는다. 처음 연결하면 지난 14일을 1분에 50통씩 거슬러 읽는다.
 - **배송 조회**: 함께 띄우는 [Delivery Tracker](https://github.com/shlee322/delivery-tracker)로 10분마다 조회한다. CJ대한통운, 한진, 롯데, 우체국, 로젠, 경동, 대신, GS25 편의점택배와 AliExpress 국제배송을 알아본다.
 - **쿠팡**: 송장을 메일로 알려 주지 않는다. 로그인해 둔 브라우저(`browser/`)가 있으면 주문 화면에서 실제 상태를 읽고, 일반 택배로 오면 송장번호를 받아 조회한다. 없거나 로그인이 풀리면 주문 확인 메일에 적힌 도착 약속("내일 7시 전 도착")으로 보여 준다.
 - **송장이 없는 주문**: 29CM와 네이버페이는 주문 메일만 보내서 "송장 대기"로 올린다. 화면에서 송장번호를 넣으면 추적을 시작한다. 2주 동안 넣지 않으면 지운다.
@@ -13,10 +13,16 @@ Go 서버 하나에 화면(빌드 과정 없는 HTML, CSS, JS)이 들어 있다.
 
 ## 실행
 
+Google Cloud 프로젝트에서 Gmail API를 켜고 데스크톱 OAuth 클라이언트를 만든다. 내려받은 JSON을 `~/.config/gws/client_secret.json`에 두면 [Google Workspace CLI](https://github.com/googleworkspace/cli)로 읽기 권한만 승인해 인증 파일을 만들 수 있다.
+
 ```sh
-cp .env.example .env    # 메일 주소와 앱 비밀번호를 적는다
+gws auth login --scopes https://www.googleapis.com/auth/gmail.readonly
+gws auth export --unmasked > gmail.json    # client_id, client_secret, refresh_token
+cp .env.example .env
 docker compose up --build
 ```
+
+OAuth 앱을 "테스트" 상태로 두면 인증이 7일마다 끊긴다. "프로덕션"으로 게시하거나, 프로젝트를 개인용(Personal mode)으로 만든다. `gmail.json`은 메일을 읽을 수 있는 열쇠이니 본인만 읽게 둔다.
 
 <http://localhost:8080>에서 열린다.
 
@@ -24,7 +30,7 @@ docker compose up --build
 
 | 환경 변수 | 값 |
 |---|---|
-| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | Gmail 주소와 앱 비밀번호 |
+| `GMAIL_CREDENTIALS` | Gmail 인증 파일의 위치. 비우면 메일을 읽지 않는다 |
 | `TRACKER_URL` | 조회 서버의 GraphQL 주소. 기본값 `http://127.0.0.1:4000/graphql` |
 | `TRACKER_KEY` | Delivery Tracker 클라우드를 쓸 때만. `클라이언트ID:시크릿` |
 | `COUPANG_BROWSER`, `COUPANG_LOGIN_URL` | 쿠팡용 브라우저의 디버깅 주소와, 사람이 로그인할 원격 화면 주소. 비우면 쓰지 않는다 |

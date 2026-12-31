@@ -11,13 +11,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/DevooKim/my-delivery/internal/app"
 	"github.com/DevooKim/my-delivery/internal/coupang"
-	"github.com/DevooKim/my-delivery/internal/mail"
 	"github.com/DevooKim/my-delivery/internal/push"
 	"github.com/DevooKim/my-delivery/internal/store"
 	"github.com/DevooKim/my-delivery/internal/track"
@@ -57,12 +55,10 @@ func run() error {
 		a.Coupang, a.BrowserURL = c.Order, os.Getenv("COUPANG_LOGIN_URL")
 	}
 
-	gmail := mail.Account{Name: "Gmail", Addr: "imap.gmail.com:993", User: os.Getenv("GMAIL_USER"),
-		Password: strings.ReplaceAll(os.Getenv("GMAIL_APP_PASSWORD"), " ", "")} // Google은 앱 비밀번호를 네 글자씩 띄어서 보여 준다
-	if gmail.User != "" && gmail.Password != "" {
-		go a.Watch(ctx, gmail)
+	if file := os.Getenv("GMAIL_CREDENTIALS"); file != "" {
+		go a.Watch(ctx, file)
 	} else {
-		log.Print("연결된 메일이 없습니다. GMAIL_USER와 GMAIL_APP_PASSWORD를 확인하세요")
+		log.Print("연결된 메일이 없습니다. GMAIL_CREDENTIALS를 확인하세요")
 	}
 	go a.Refresh(ctx)
 

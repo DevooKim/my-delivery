@@ -4,11 +4,13 @@ services:
     build: { context: ., dockerfile: Containerfile }
     env_file: .env
     environment:
+      GMAIL_CREDENTIALS: /run/secrets/gmail.json
       TRACKER_URL: http://tracker:4000/graphql
       COUPANG_BROWSER: ${COUPANG_BROWSER:-}
       COUPANG_LOGIN_URL: http://localhost:8081
     ports: ["127.0.0.1:8080:8080"] # 로그인이 없으니 바깥에 그대로 열지 않는다
     volumes: ["./data:/data"]
+    secrets: [gmail.json]
     depends_on: [tracker]
 
   # 택배사 조회 서버 (Delivery Tracker, Elastic License 2.0)
@@ -30,3 +32,7 @@ services:
 
 volumes:
   profile:
+
+secrets:
+  gmail.json:
+    file: ./gmail.json # 만드는 법은 README에 있다

@@ -60,16 +60,10 @@ func (d *Delivery) Last() (last time.Time) {
 	return last
 }
 
-// Cursor는 메일함을 어디까지 읽었는지다. Validity가 바뀌면 서버가 번호를 새로 매긴 것이다.
-type Cursor struct {
-	Validity uint32 `json:"validity"`
-	Next     uint32 `json:"next"`
-}
-
 type State struct {
 	Deliveries []*Delivery         `json:"deliveries"`
 	Devices    []push.Subscription `json:"devices"`
-	Cursors    map[string]Cursor   `json:"cursors"`
+	Gmail      string              `json:"gmail"` // 메일을 어디까지 읽었는지(historyId)
 	VAPID      string              `json:"vapid"`
 }
 
@@ -99,9 +93,6 @@ func Open(path string) (*Store, error) {
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
-	}
-	if s.state.Cursors == nil {
-		s.state.Cursors = map[string]Cursor{}
 	}
 	return s, nil
 }
