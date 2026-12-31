@@ -289,6 +289,46 @@ func TestWaybillMailFillsWaitingOrder(t *testing.T) {
 	}
 }
 
+// 알리는 메일마다 상품 이름을 다른 길이로 자르고, 이름을 못 읽은 메일도 있다. 메일이 어떤 순서로 와도 가장 온전한 이름이 남는다
+func TestFullestItemNameWins(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	const long, short, none = "접이식 책상 조명, 침실용", "접이식 책상", "AliExpress 상품"
+	order := func(item string) mail.Parcel {
+		return mail.Parcel{Courier: "AliExpress", Number: "1120000000000001", Item: item, Shop: "AliExpress", At: now}
+	}
+	waybill := func(item string) mail.Parcel {
+		return mail.Parcel{Carrier: "cn.cainiao.global", Courier: "알리 국제배송", Number: "990000000001", Order: "1120000000000001", Item: item, Shop: "AliExpress", At: now}
+	}
+	for _, c := range []struct {
+		name  string
+		mails []mail.Parcel
+		want  string
+	}{
+		{"나중 메일이 짧음", []mail.Parcel{order(long), waybill(short)}, long},
+		{"지난 메일을 거꾸로 읽음", []mail.Parcel{waybill(short), order(long)}, long},
+		{"이름을 나중에 앎", []mail.Parcel{order(none), order(long)}, long},
+		{"송장 메일에서 이름을 앎", []mail.Parcel{order(none), waybill(short)}, short},
+		{"송장 메일에 이름이 없음", []mail.Parcel{order(long), waybill(none)}, long},
+		{"주문 전체의 이름은 상자의 이름이 아님", []mail.Parcel{order(short + " 외 2개"), waybill(short)}, short},
+		{"상자가 먼저 등록됨", []mail.Parcel{waybill(short), order(short + " 외 2개")}, short},
+	} {
+		w := newWorld(t)
+		for _, p := range c.mails {
+			w.register(ctx, p)
+		}
+		if d := w.get("1120000000000001"); d.Item != c.want {
+			t.Errorf("%s: %q, 기대 %q", c.name, d.Item, c.want)
+		}
+	}
+	w := newWorld(t)
+	w.Store.Update(func(s *store.State) {
+		s.Deliveries = append(s.Deliveries, &store.Delivery{Number: "990000000001", Carrier: "cn.cainiao.global", Item: "접이식", Shop: "직접 추가", Steps: [5]*store.Step{{At: now}}})
+	})
+	if w.register(ctx, waybill(long)); w.get("990000000001").Item != "접이식" {
+		t.Error("사람이 지은 이름을 바꿨다")
+	}
+}
+
 func TestOldMailIsQuiet(t *testing.T) {
 	w := newWorld(t)
 	w.register(context.Background(), parcel("500000000001", time.Now().Add(-48*time.Hour)))

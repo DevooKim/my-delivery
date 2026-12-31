@@ -101,8 +101,19 @@ func (a *App) register(ctx context.Context, p mail.Parcel) {
 	if p.Carrier == track.Overseas && a.Track.Ship24 == nil {
 		return // 영영 "출발 전"으로 남을 배송은 올리지 않는다
 	}
-	known := false
-	a.Store.View(func(s *store.State) { known = s.Find(p.Number) != nil })
+	known, named := false, true
+	a.Store.View(func(s *store.State) {
+		if d := s.Find(p.Number); d != nil {
+			known, named = true, d.Shop != p.Shop || !fuller(p.Item, d.Item, d.Shop)
+		}
+	})
+	if !named {
+		a.Store.Update(func(s *store.State) {
+			if d := s.Find(p.Number); d != nil {
+				d.Item = p.Item
+			}
+		})
+	}
 	if known {
 		return
 	}
@@ -121,6 +132,9 @@ func (a *App) register(ctx context.Context, p mail.Parcel) {
 		}
 		if of := s.Find(p.Order); p.Order != "" && of != nil && of.Carrier == "" { // 송장번호를 기다리던 주문이다
 			d.Steps[0] = of.Steps[0]
+			if fuller(of.Item, d.Item, d.Shop) {
+				d.Item = of.Item
+			}
 			*of = *d
 		} else if of := forwarded(s); p.Shop == mail.Forwarder && of != nil {
 			resume(d, of)
@@ -132,6 +146,15 @@ func (a *App) register(ctx context.Context, p mail.Parcel) {
 	if !known && d.Carrier != "" && time.Since(p.At) < time.Hour {
 		a.notify(ctx, message{Title: "새 배송을 등록했어요", Body: p.Shop + " 메일에서 송장을 찾았어요", URL: "/", Tag: d.Number})
 	}
+}
+
+// fuller는 name이 than보다 온전한 상품 이름인지 본다. 알리는 메일마다 이름을 다른 길이로 자른다.
+// "외 2개"가 붙은 이름은 주문 전체의 것이라 그중 한 상자의 이름을 대신하지 못한다.
+func fuller(name, than, shop string) bool {
+	if than == shop+" 상품" {
+		return name != than
+	}
+	return len(name) > len(than) && strings.HasPrefix(name, than) && !strings.Contains(name, " 외 ")
 }
 
 // forwarded는 배대지가 한국으로 보낸 해외 배송을 찾는다. 후보가 둘이면 어느 것인지 알 수 없어 nil이다.

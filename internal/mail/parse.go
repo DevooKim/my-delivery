@@ -119,9 +119,12 @@ var (
 	aliNumber = regexp.MustCompile(`\b(?:[A-Z]{2}\d{9}[A-Z]{2}|\d{10,14})\b`)
 	aliSent   = regexp.MustCompile(`^(\d{16}) 주문 건: .*(?:발송|수거)`)
 	aliLink   = regexp.MustCompile(`aliexpress\.com/\S*\bo_ids=(\d{16})`)
-	postal    = regexp.MustCompile(`\b[A-Z]{2}\d{9}[A-Z]{2}\b`)
-	numeric   = regexp.MustCompile(`^\d{9,14}$`)
-	foreign   = regexp.MustCompile(`^[A-Z]{1,4}\d[A-Z\d]{6,}\d[A-Z]{0,2}$|^\dZ[A-Z\d]{16}$`) // 뒤는 UPS
+	// 상품마다 이름, 옵션(없을 수 있다), 수량이 한 줄씩 온다. 이름 앞줄은 메일 종류마다 다르다
+	aliCount = regexp.MustCompile(`^x\d+$`)
+	aliEdge  = regexp.MustCompile(`^(?:\.|x\d+|https?://\S+|배송 추적|배송 상품 상세)$`)
+	postal   = regexp.MustCompile(`\b[A-Z]{2}\d{9}[A-Z]{2}\b`)
+	numeric  = regexp.MustCompile(`^\d{9,14}$`)
+	foreign  = regexp.MustCompile(`^[A-Z]{1,4}\d[A-Z\d]{6,}\d[A-Z]{0,2}$|^\dZ[A-Z\d]{16}$`) // 뒤는 UPS
 
 	// 해외 쇼핑몰(Shopify)의 발송 메일. "Royal Mail tracking number: HW000000001GB", "Toy Car × 1"
 	shopify     = regexp.MustCompile(`(?im)^(.{0,40}?) ?tracking number ?: ?([A-Z\d-]{8,40})$`)
@@ -193,7 +196,7 @@ func Parse(r io.Reader, at time.Time) (parcels []Parcel, subject string, err err
 		shop, parcels = Forwarder, find(body)
 	case strings.HasSuffix(host, "aliexpress.com"):
 		shop = "AliExpress" // 보낸 사람 이름이 transaction일 때도 있다
-		p := Parcel{Item: itemBetween(items(body), 0, len(body))}
+		p := Parcel{Item: itemBetween(aliItems(body), 0, len(body))}
 		if n := aliNumber.FindString(subject); n != "" {
 			// 알리는 택배사를 적지 않지만, 국내 배송까지 Cainiao에서 한 번에 조회된다
 			p.Carrier, p.Courier, p.Number = "cn.cainiao.global", "알리 국제배송", n
@@ -475,6 +478,22 @@ func items(text string) (found []item) {
 				break
 			}
 		}
+	}
+	return found
+}
+
+// aliItems는 알리 메일에서 수량 앞에 적힌 상품명을 모은다.
+func aliItems(text string) (found []item) {
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		if i < 1 || !aliCount.MatchString(l) {
+			continue
+		}
+		name := lines[i-1]
+		if i > 1 && !aliEdge.MatchString(lines[i-2]) {
+			name = lines[i-2]
+		}
+		found = append(found, item{name: name})
 	}
 	return found
 }
