@@ -50,8 +50,8 @@ func run() error {
 		Push:   &push.Client{Key: key, Subject: "https://github.com/DevooKim/my-delivery"},
 		Static: web.Static,
 	}
-	if key := os.Getenv("TRACK17_KEY"); key != "" {
-		a.Track.Seventeen = &track.Seventeen{Key: key}
+	if key := os.Getenv("SHIP24_KEY"); key != "" {
+		a.Track.Ship24 = &track.Ship24{Key: key}
 	}
 	if browser := os.Getenv("COUPANG_BROWSER"); browser != "" {
 		c := &coupang.Client{URL: browser}

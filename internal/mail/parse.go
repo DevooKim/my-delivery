@@ -48,7 +48,7 @@ type Choice struct {
 	Name string `json:"name"`
 }
 
-// Overseas는 위의 택배사가 아닌 해외 택배다. 17TRACK에 맡긴다.
+// Overseas는 위의 택배사가 아닌 해외 택배다. Ship24에 맡긴다.
 var Overseas = Choice{track.Overseas, "해외 택배"}
 
 // Choices는 송장번호 자릿수에 맞는 택배사를 준다. 번호가 비면 모두 준다.

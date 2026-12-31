@@ -29,7 +29,7 @@ type Client struct {
 	URL string
 	Key string // 클라우드를 쓸 때만. "클라이언트 ID:시크릿"
 
-	Seventeen *Seventeen // 해외 택배를 맡길 곳. 없으면 조회하지 않는다
+	Ship24 *Ship24 // 해외 택배를 맡길 곳. 없으면 조회하지 않는다
 }
 
 const query = `query($carrier:ID!,$number:String!){track(carrierId:$carrier,trackingNumber:$number){events(last:50){edges{node{time description status{code name} location{name}}}}}}`
@@ -37,7 +37,7 @@ const query = `query($carrier:ID!,$number:String!){track(carrierId:$carrier,trac
 // Events는 배송 기록을 오래된 것부터 준다. 아직 등록되지 않은 송장도 오류로 온다.
 func (c *Client) Events(ctx context.Context, carrier, number string) ([]Event, error) {
 	if carrier == Overseas {
-		return c.Seventeen.Events(ctx, number)
+		return c.Ship24.Events(ctx, number)
 	}
 	body, _ := json.Marshal(map[string]any{"query": query, "variables": map[string]string{"carrier": carrier, "number": number}})
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)

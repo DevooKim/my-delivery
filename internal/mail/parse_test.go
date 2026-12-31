@@ -147,8 +147,8 @@ func TestOverseas(t *testing.T) {
 			<p>`+line+`</p><h3>Items in this shipment</h3><table><tr><td><span>Toy Car&nbsp;×&nbsp;1</span><br/></td></tr><tr><td><span>Toy Boat&nbsp;×&nbsp;2</span></td></tr></table>`)
 	}
 	for _, c := range []struct{ name, mail, want string }{
-		{"택배사를 적음", shipped("A shipment from order TS1001 is on the way", `Royal Mail tracking number: <a href="https://toyshop.example/_t/c/v3/y">HW000000001GB</a>`), "17track|Royal Mail|HW000000001GB|Toy Car 외 1개|Toy Shop"},
-		{"택배사를 모름", shipped("Your order has shipped", `Your tracking number: 1z999aa10123456784`), "17track|해외 택배|1Z999AA10123456784|Toy Car 외 1개|Toy Shop"},
+		{"택배사를 적음", shipped("A shipment from order TS1001 is on the way", `Royal Mail tracking number: <a href="https://toyshop.example/_t/c/v3/y">HW000000001GB</a>`), "overseas|Royal Mail|HW000000001GB|Toy Car 외 1개|Toy Shop"},
+		{"택배사를 모름", shipped("Your order has shipped", `Your tracking number: 1z999aa10123456784`), "overseas|해외 택배|1Z999AA10123456784|Toy Car 외 1개|Toy Shop"},
 		{"번호가 없음", shipped("Your order has shipped", `Tracking number: available-soon`), ""},
 		{"반품", shipped("Your return is on the way", `Royal Mail tracking number: HW000000001GB`), ""},
 	} {
@@ -202,9 +202,9 @@ func TestRead(t *testing.T) {
 		" 5000 0000 0001 ":   "|500000000001",
 		"600-0000-000000":    "|6000000000000",
 		"rr000000001cn":      "cn.cainiao.global|RR000000001CN",
-		"hw 0000 0000 1gb":   "17track|HW000000001GB",
-		"1Z999AA10123456784": "17track|1Z999AA10123456784",
-		"Royal Mail tracking number: HW000000001GB": "17track|HW000000001GB",
+		"hw 0000 0000 1gb":   "overseas|HW000000001GB",
+		"1Z999AA10123456784": "overseas|1Z999AA10123456784",
+		"Royal Mail tracking number: HW000000001GB": "overseas|HW000000001GB",
 		"송장번호: 5000-0000-0001":                      "|500000000001",
 		"[한진택배] 홍길동님, 상품이 발송되었습니다.\n▶ 상품명 : 양말\n▶ 송장번호 : 400000000005\n▶ 문의 1588-0011": "kr.hanjin|400000000005",
 		"내일 도착해요": "|",

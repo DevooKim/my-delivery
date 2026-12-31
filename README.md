@@ -4,7 +4,7 @@
 Go 서버 하나에 화면(빌드 과정 없는 HTML, CSS, JS)이 들어 있다.
 
 - **메일 감지**: Gmail API로 새 메일을 1분마다 확인한다. 읽기 권한(`gmail.readonly`)만 쓰고, 본문은 저장하지 않는다. 처음 연결하면 지난 14일을 1분에 50통씩 거슬러 읽는다.
-- **배송 조회**: 함께 띄우는 [Delivery Tracker](https://github.com/shlee322/delivery-tracker)로 10분마다 조회한다. CJ대한통운, 한진, 롯데, 우체국, 로젠, 경동, 대신, GS25 편의점택배와 AliExpress 국제배송을 알아본다. 그 밖의 해외 택배(Royal Mail 등)는 [17TRACK](https://api.17track.net) 키를 넣으면 조회한다. 17TRACK은 6~12시간마다 갱신한다.
+- **배송 조회**: 함께 띄우는 [Delivery Tracker](https://github.com/shlee322/delivery-tracker)로 10분마다 조회한다. CJ대한통운, 한진, 롯데, 우체국, 로젠, 경동, 대신, GS25 편의점택배와 AliExpress 국제배송을 알아본다. 그 밖의 해외 택배(Royal Mail 등)는 [Ship24](https://www.ship24.com/tracking-api) 키를 넣으면 조회한다. 무료 요금제로 매달 송장 10개까지 된다.
 - **쿠팡**: 송장을 메일로 알려 주지 않는다. 로그인해 둔 브라우저(`browser/`)가 있으면 주문 화면에서 실제 상태를 읽고, 일반 택배로 오면 송장번호를 받아 조회한다. 없거나 로그인이 풀리면 주문 확인 메일에 적힌 도착 약속("내일 7시 전 도착")으로 보여 준다.
 - **송장이 없는 주문**: 29CM, 무신사, 네이버페이는 주문 메일만 오면 "송장 대기"로 올린다. 상세 화면의 "구매 페이지"에서 송장번호를 확인해 넣으면 추적을 시작한다. 2주 동안 넣지 않으면 지운다. AliExpress도 처음에는 주문번호만 알려 주지만, 송장번호가 적힌 메일이 오면 저절로 채운다.
 - **직접 추가**: 송장번호나 배송 안내 메시지를 붙여넣으면 택배사와 번호를 찾아 등록한다.
@@ -33,7 +33,7 @@ OAuth 앱을 "테스트" 상태로 두면 인증이 7일마다 끊긴다. "프�
 | `GMAIL_CREDENTIALS` | Gmail 인증 파일의 위치. 비우면 메일을 읽지 않는다 |
 | `TRACKER_URL` | 조회 서버의 GraphQL 주소. 기본값 `http://127.0.0.1:4000/graphql` |
 | `TRACKER_KEY` | Delivery Tracker 클라우드를 쓸 때만. `클라이언트ID:시크릿` |
-| `TRACK17_KEY` | 17TRACK의 API 키. 비우면 해외 택배는 등록하지 않는다. 송장 하나에 무료 건수를 하나 쓴다 |
+| `SHIP24_KEY` | Ship24의 API 키. 비우면 해외 택배는 등록하지 않는다 |
 | `COUPANG_BROWSER`, `COUPANG_LOGIN_URL` | 쿠팡용 브라우저의 디버깅 주소와, 사람이 로그인할 원격 화면 주소. 비우면 쓰지 않는다 |
 | `DATA_DIR`, `PORT` | 상태 파일(`state.json`)을 둘 곳, 포트. 기본값 `./data`, `8080` |
 

@@ -475,13 +475,16 @@ func TestOverseasNeedsKey(t *testing.T) {
 		t.Errorf("키가 없음: %q", problem)
 	}
 
-	reply := ""
-	w.Track.Seventeen = &track.Seventeen{Key: "key", HTTP: &http.Client{Transport: roundTrip(func() string { return reply })}}
-	reply = `{"code":0,"data":{"accepted":[],"rejected":[{"error":{"code":-18019903,"message":"Carrier cannot be detected."}}]}}`
+	status, reply := 403, `{"errors":[{"code":"quota_limit_reached","message":"No more quota left."}],"data":null}`
+	w.Track.Ship24 = &track.Ship24{Key: "key", HTTP: &http.Client{Transport: roundTrip(func() (int, string) { return status, reply })}}
+	if _, problem := w.identify(ctx, "HW000000001GB", ""); !strings.Contains(problem, "다음 달") {
+		t.Errorf("건수를 다 씀: %q", problem)
+	}
+	status, reply = 400, `{"errors":[{"code":"validation_error","message":"invalid"}],"data":null}`
 	if _, problem := w.identify(ctx, "HW000000001GB", ""); !strings.Contains(problem, "번호를 확인해 주세요") {
 		t.Errorf("모르는 번호: %q", problem)
 	}
-	reply = fmt.Sprintf(`{"code":0,"data":{"accepted":[{"track_info":{"latest_status":{"sub_status":"InTransit_Other"},"tracking":{"providers":[{"events":[{"time_utc":%q,"location":"Midlands"}]}]}}}]}}`, time.Now().UTC().Format(time.RFC3339))
+	status, reply = 201, fmt.Sprintf(`{"data":{"trackings":[{"events":[{"occurrenceDatetime":%q,"location":"Midlands","statusMilestone":"in_transit"}]}]}}`, time.Now().UTC().Format(time.RFC3339))
 	if p, problem := w.identify(ctx, "HW000000001GB", ""); problem != "" || p.Courier != "Royal Mail" {
 		t.Errorf("%+v %q", p, problem)
 	}
@@ -494,11 +497,13 @@ func TestOverseasNeedsKey(t *testing.T) {
 	}
 }
 
-type roundTrip func() string
+type roundTrip func() (int, string)
 
 func (f roundTrip) RoundTrip(*http.Request) (*http.Response, error) {
 	w := httptest.NewRecorder()
-	w.WriteString(f())
+	status, reply := f()
+	w.WriteHeader(status)
+	w.WriteString(reply)
 	return w.Result(), nil
 }
 

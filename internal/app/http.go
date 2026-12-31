@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -124,7 +123,7 @@ func (a *App) add(w http.ResponseWriter, r *http.Request) {
 
 // choices는 사람이 고를 수 있는 택배사다.
 func (a *App) choices() []mail.Choice {
-	if a.Track.Seventeen == nil {
+	if a.Track.Ship24 == nil {
 		return mail.Choices("")
 	}
 	return append(mail.Choices(""), mail.Overseas)
@@ -144,12 +143,14 @@ func (a *App) identify(ctx context.Context, text, carrier string) (p mail.Parcel
 		p.Carrier, p.Courier = carrier, all[i].Name
 	}
 	if p.Carrier == track.Overseas {
-		if a.Track.Seventeen == nil {
+		if a.Track.Ship24 == nil {
 			return p, "해외 택배는 아직 조회할 수 없어요."
 		}
-		if _, err := a.Track.Events(ctx, p.Carrier, p.Number); errors.Is(err, track.ErrRejected) {
-			log.Print(err)
-			return p, "17TRACK이 받지 않은 번호예요. 번호를 확인해 주세요."
+		switch _, err := a.Track.Events(ctx, p.Carrier, p.Number); {
+		case errors.Is(err, track.ErrRejected):
+			return p, "조회할 수 없는 번호예요. 번호를 확인해 주세요."
+		case errors.Is(err, track.ErrQuota):
+			return p, "이번 달 해외 조회 건수를 다 썼어요. 다음 달에 넣어 주세요."
 		}
 	}
 	if p.Carrier != "" {
