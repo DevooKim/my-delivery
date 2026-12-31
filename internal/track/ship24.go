@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ type Ship24 struct {
 	HTTP *http.Client // 비우면 기본값
 }
 
+var royalMail = regexp.MustCompile(`^[A-Z]{2}\d{9}GB$`)
+
 var milestones = map[string]string{
 	"info_received": "INFORMATION_RECEIVED", "in_transit": "IN_TRANSIT", "out_for_delivery": "OUT_FOR_DELIVERY", "delivered": "DELIVERED",
 	"available_for_pickup": "AVAILABLE_FOR_PICKUP", "failed_attempt": "ATTEMPT_FAIL", "exception": "EXCEPTION",
@@ -41,7 +44,11 @@ func (s *Ship24) Events(ctx context.Context, number string) ([]Event, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 70*time.Second) // 처음 보는 송장은 1분까지 걸린다
 	defer cancel()
-	body, _ := json.Marshal(map[string]string{"trackingNumber": number})
+	in := map[string]any{"trackingNumber": number}
+	if royalMail.MatchString(number) {
+		in["courierCode"] = []string{"gb-post"} // 이 코드가 없으면 Royal Mail은 찾지 못한다
+	}
+	body, _ := json.Marshal(in)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.ship24.com/public/v1/trackers/track", bytes.NewReader(body))
 	if err != nil {
 		return nil, err

@@ -2,8 +2,8 @@ package track
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,18 +12,16 @@ import (
 	"github.com/DevooKim/my-delivery/internal/store"
 )
 
-type roundTrip func(number string) (status int, reply string)
+type roundTrip func(body string) (status int, reply string)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
-	var in map[string]string
-	json.NewDecoder(r.Body).Decode(&in)
+	body, _ := io.ReadAll(r.Body)
 	w := httptest.NewRecorder()
-	// 번호 말고 다른 값을 함께 보내면 다른 배송으로 보고 건수를 또 쓴다
-	if r.Method != "POST" || r.URL.String() != "https://api.ship24.com/public/v1/trackers/track" || r.Header.Get("Authorization") != "Bearer key" || len(in) != 1 {
+	if r.Method != "POST" || r.URL.String() != "https://api.ship24.com/public/v1/trackers/track" || r.Header.Get("Authorization") != "Bearer key" {
 		w.WriteHeader(http.StatusTeapot)
 		return w.Result(), nil
 	}
-	status, reply := f(in["trackingNumber"])
+	status, reply := f(string(body))
 	w.WriteHeader(status)
 	w.WriteString(reply)
 	return w.Result(), nil
@@ -31,10 +29,9 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // 응답의 짜임새는 Ship24 API 명세의 예시와 같다
 func TestShip24(t *testing.T) {
-	s := &Ship24{Key: "key", HTTP: &http.Client{Transport: roundTrip(func(number string) (int, string) {
-		if number != "HW000000001GB" {
-			t.Errorf("번호 %s", number)
-		}
+	sent := ""
+	s := &Ship24{Key: "key", HTTP: &http.Client{Transport: roundTrip(func(body string) (int, string) {
+		sent = body
 		return 201, `{"data":{"trackings":[{"tracker":{"trackerId":"x","trackingNumber":"HW000000001GB"},"shipment":{"statusMilestone":"in_transit"},"events":[
 			{"status":"Item received ","occurrenceDatetime":"2026-12-31T09:10:00","order":3,"location":"Midlands Super Hub","courierCode":"gb-post","statusCode":null,"statusCategory":null,"statusMilestone":"in_transit"},
 			{"status":"Collected from sender","occurrenceDatetime":"2026-12-30T17:20:00.000+00:00","order":2,"location":null,"statusCode":"transit_handover","statusCategory":"transit","statusMilestone":"in_transit"},
@@ -44,6 +41,13 @@ func TestShip24(t *testing.T) {
 	events, err := c.Events(context.Background(), Overseas, "HW000000001GB")
 	if err != nil || len(events) != 3 {
 		t.Fatalf("%+v %v", events, err)
+	}
+	// 보내는 값이 조금이라도 달라지면 Ship24는 다른 배송으로 보고 건수를 또 쓴다
+	if sent != `{"courierCode":["gb-post"],"trackingNumber":"HW000000001GB"}` {
+		t.Errorf("Royal Mail: %s", sent)
+	}
+	if s.Events(context.Background(), "1Z999AA10123456784"); sent != `{"trackingNumber":"1Z999AA10123456784"}` {
+		t.Errorf("다른 택배사: %s", sent)
 	}
 	if e := events[1]; e.Code != "AT_PICKUP" || e.Text != "Collected from sender" || !e.At.Equal(at("2026-12-31 02:20")) {
 		t.Errorf("집화: %+v", e)
