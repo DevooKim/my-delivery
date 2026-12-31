@@ -1,0 +1,13 @@
+# 쿠팡에 로그인해 두는 브라우저. 사람은 8080의 원격 화면으로 로그인하고, 앱은 9223으로 주문 화면을 읽는다.
+# 데비안의 Chromium은 쿠팡이 막아서 정식 Chrome을 넣는다. 그래서 amd64에서만 돈다.
+FROM docker.io/library/debian:trixie-slim
+ADD https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb /tmp/chrome.deb
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends /tmp/chrome.deb xvfb x11vnc novnc websockify socat fonts-nanum tzdata \
+ && rm -rf /tmp/chrome.deb /var/lib/apt/lists/* \
+ && useradd --create-home chrome && install -d -o chrome /profile \
+ && echo '<!doctype html><meta http-equiv="refresh" content="0;url=vnc.html?autoconnect=1&resize=scale">' > /usr/share/novnc/index.html
+COPY owner.py start.sh /opt/
+USER chrome
+EXPOSE 8080 9223
+ENTRYPOINT ["sh", "/opt/start.sh"]

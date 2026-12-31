@@ -2,16 +2,19 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"log"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/DevooKim/my-delivery/internal/coupang"
 	"github.com/DevooKim/my-delivery/internal/mail"
 	"github.com/DevooKim/my-delivery/internal/push"
 	"github.com/DevooKim/my-delivery/internal/store"
@@ -29,8 +32,13 @@ type App struct {
 	Push   *push.Client
 	Static fs.FS
 
-	mu    sync.Mutex
-	boxes []*mailbox
+	// 쿠팡 주문에 든 묶음을 읽는다. 로그인해 둔 브라우저가 없으면 nil이다
+	Coupang  func(ctx context.Context, order string) ([]coupang.Box, error)
+	LoginURL string // 그 브라우저에 사람이 로그인하는 주소
+
+	mu        sync.Mutex
+	boxes     []*mailbox
+	loggedOut bool // 쿠팡에 다시 로그인해야 한다
 }
 
 // mailbox는 화면에 보일 메일 계정의 상태다.
@@ -100,7 +108,7 @@ func (a *App) register(ctx context.Context, p mail.Parcel) {
 		Steps: [5]*store.Step{{At: p.At, Place: p.Shop + " 메일"}},
 	}
 	if d.Carrier == "" {
-		d.Due, d.Slot, d.Steps[store.Delivered] = p.By.Format(time.DateOnly), p.Slot, &store.Step{At: p.By}
+		d.Order, d.By, d.Slot = p.Number, p.By, p.Slot
 	}
 	a.lookup(ctx, d) // 조회가 안 돼도 등록은 한다
 	a.Store.Update(func(s *store.State) {
@@ -113,20 +121,57 @@ func (a *App) register(ctx context.Context, p mail.Parcel) {
 	}
 }
 
-// promised는 조회할 수 없는 쿠팡 배송의 단계를 도착 약속으로 짐작한다. 약속한 날에는 배달 중, 약속한 때가 지나면 도착이다.
+// coupang은 주문 화면에서 본 대로 d를 고친다. 일반 택배로 온다면 송장번호를 채워 조회 서버에 맡길 수 있게 한다.
+func (a *App) coupang(ctx context.Context, d *store.Delivery) {
+	order, part, _ := strings.Cut(d.Order, "-")
+	nth, _ := strconv.Atoi(part)
+	var boxes []coupang.Box
+	if a.Coupang != nil {
+		var err error
+		boxes, err = a.Coupang(ctx, order)
+		a.mu.Lock()
+		a.loggedOut = errors.Is(err, coupang.ErrLogin)
+		a.mu.Unlock()
+		if err != nil {
+			log.Print(err)
+		}
+	}
+	if nth = max(nth-1, 0); nth >= len(boxes) {
+		promised(d, time.Now())
+		return
+	}
+	box := boxes[nth]
+	if d.Guess {
+		d.Guess, d.Stage = false, store.Registered
+	}
+	if id, name := mail.Courier(box.Courier, box.Invoice); id != "" {
+		d.Number, d.Carrier, d.Courier, d.Due, d.Slot = box.Invoice, id, name, "", ""
+		return
+	}
+	slot := cmp.Or(track.Slot(box.Message), d.Slot)
+	track.Apply(d, box.Events)
+	if !box.Promise.IsZero() {
+		d.By = box.Promise
+	}
+	d.Due, d.Slot, d.Checked = d.By.In(store.KST).Format(time.DateOnly), slot, time.Now()
+}
+
+// promised는 주문 화면을 볼 수 없을 때 도착 약속으로 단계를 짐작한다. 약속한 날에는 배달 중, 약속한 때가 지나면 도착이다.
 func promised(d *store.Delivery, now time.Time) {
-	if by := d.Steps[store.Delivered].At; !now.Before(by) {
-		d.Stage = store.Delivered
+	d.Guess, d.Due = true, d.By.In(store.KST).Format(time.DateOnly)
+	if !now.Before(d.By) {
+		d.Stage, d.Steps[store.Delivered] = store.Delivered, &store.Step{At: d.By}
 	} else if now.In(store.KST).Format(time.DateOnly) == d.Due {
-		d.Stage = store.OutForDelivery
+		d.Stage = max(d.Stage, store.OutForDelivery)
 	}
 }
 
 // lookup은 조회에 성공했을 때만 d를 고친다.
 func (a *App) lookup(ctx context.Context, d *store.Delivery) bool {
 	if d.Carrier == "" {
-		promised(d, time.Now())
-		return true
+		if a.coupang(ctx, d); d.Carrier == "" {
+			return true
+		}
 	}
 	events, err := a.Track.Events(ctx, d.Carrier, d.Number)
 	if err != nil {
@@ -155,18 +200,22 @@ func (a *App) refresh(ctx context.Context) {
 	if expired {
 		a.Store.Update(func(s *store.State) { s.Deliveries = slices.DeleteFunc(s.Deliveries, old) })
 	}
+	if !slices.ContainsFunc(active, func(d store.Delivery) bool { return d.Carrier == "" }) {
+		a.mu.Lock()
+		a.loggedOut = false // 볼 주문이 없으면 로그인하라고 하지 않는다
+		a.mu.Unlock()
+	}
 	for _, d := range active {
 		was := d
-		if !a.lookup(ctx, &d) {
+		if !a.lookup(ctx, &d) && d.Number == was.Number {
 			continue
 		}
 		a.Store.Update(func(s *store.State) {
-			if saved := s.Find(d.Number); saved != nil {
+			if saved := s.Find(was.Number); saved != nil {
 				*saved = d
 			}
 		})
-		// 짐작한 단계는 알리지 않는다. 쿠팡 앱이 실제 배송을 알려 준다
-		if d.Carrier != "" && (d.Stage > was.Stage || d.Alert != "" && (d.Alert != was.Alert || d.Note != was.Note)) {
+		if !d.Guess && (d.Stage > was.Stage || d.Alert != "" && (d.Alert != was.Alert || d.Note != was.Note)) {
 			a.notify(ctx, news(&d, time.Now()))
 		}
 	}
@@ -187,11 +236,14 @@ func news(d *store.Delivery, now time.Time) message {
 	if s := d.Steps[d.Stage]; s != nil {
 		at, place = s.At.In(store.KST), s.Place
 	}
-	arrival := ""
-	for i, day := range []string{"오늘", "내일", "모레"} {
+	day, arrival := "", ""
+	for i, name := range []string{"오늘", "내일", "모레"} {
 		if d.Due == now.In(store.KST).AddDate(0, 0, i).Format(time.DateOnly) {
-			arrival = day + " 도착 예정"
+			day, arrival = name, name+" 도착 예정"
 		}
+	}
+	if d.Due == "" && at.Format(time.DateOnly) == now.In(store.KST).Format(time.DateOnly) {
+		day = "오늘" // 택배사는 도착하는 날 배달을 시작한다. 쿠팡은 전날 밤에 떠나기도 한다
 	}
 	switch {
 	case d.Alert != "":
@@ -202,10 +254,10 @@ func news(d *store.Delivery, now time.Time) message {
 		m.Title, m.Body = "배송지로 이동 중이에요", dots(d.Item, place, arrival)
 	case d.Stage == store.OutForDelivery:
 		m.Title, m.Body = "배달을 시작했어요", d.Item
-		if at.Format(time.DateOnly) == now.In(store.KST).Format(time.DateOnly) {
-			m.Title, m.Body = "오늘 도착해요", dots(d.Item, "배달 출발")
+		if day != "" {
+			m.Title, m.Body = day+" 도착해요", dots(d.Item, "배달 출발")
 			if d.Slot != "" {
-				m.Title = "오늘 " + d.Slot + "에 도착해요"
+				m.Title = day + " " + d.Slot + "에 도착해요"
 			}
 		}
 	default:

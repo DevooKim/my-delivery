@@ -56,8 +56,13 @@ func (a *App) events(w http.ResponseWriter, r *http.Request) {
 func (a *App) snapshot() (data []byte) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	login := ""
+	if a.loggedOut {
+		login = a.LoginURL
+	}
 	a.Store.View(func(s *store.State) {
 		data, _ = json.Marshal(map[string]any{
+			"login":      login, // 쿠팡에 다시 로그인할 주소
 			"pushKey":    a.Push.Key.PublicKey(),
 			"mail":       a.boxes,
 			"deliveries": s.Deliveries,

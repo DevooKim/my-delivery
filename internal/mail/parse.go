@@ -40,6 +40,16 @@ func (c *courier) fits(number string) bool {
 	return len(c.digits) == 0 || slices.Contains(c.digits, len(number))
 }
 
+// Courier는 이름과 송장번호에 맞는 택배사의 조회 ID와 이름을 찾는다. 모르는 택배사면 비어 있다.
+func Courier(name, number string) (id, title string) {
+	for _, c := range couriers {
+		if c.re.MatchString(name) && c.fits(number) {
+			return c.id, c.name
+		}
+	}
+	return "", ""
+}
+
 // 본문의 이름과 조회 링크의 주소로 알아본다. "한진아파트"나 "롯데온"에 걸리지 않게 이름은 좁게 잡는다.
 var couriers = []courier{
 	{"kr.cjlogistics", "CJ대한통운", []int{10, 12}, regexp.MustCompile(`(?i)대한통운|CJ\s*택배|cjlogistics|doortodoor\.co\.kr`)},

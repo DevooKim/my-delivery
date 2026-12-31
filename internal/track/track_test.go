@@ -98,17 +98,14 @@ func TestOverseasHasNoDue(t *testing.T) {
 
 func TestSlot(t *testing.T) {
 	for text, want := range map[string]string{
-		"배송할 예정입니다.(20~22시)":    "20~22",
-		"배송출발 (15시~17시)":        "15~17",
-		"배송예정 14:00 - 16:00":    "14~16",
+		"배송할 예정입니다.(20~22시)":    "20~22시",
+		"배송출발 (15시~17시)":        "15~17시",
+		"배송예정 14:00 - 16:00":    "14~16시",
+		"오늘 15~23시 도착 예정":       "15~23시",
 		"담당 010-1234-5678":      "",
 		"배송출발 2026-12-31 13:13": "",
 	} {
-		got := ""
-		if m := slot.FindStringSubmatch(text); m != nil {
-			got = m[1] + "~" + m[2]
-		}
-		if got != want {
+		if got := Slot(text); got != want {
 			t.Errorf("%q: %q, 기대 %q", text, got, want)
 		}
 	}

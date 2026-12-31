@@ -106,6 +106,14 @@ var (
 // AtDoor는 place가 지점 이름이 아니라 물건을 놓고 간 자리인지 본다.
 func AtDoor(place string) bool { return door.MatchString(place) }
 
+// Slot은 글에 적힌 도착 시간대를 "13~15시"로 맞춘다. 없으면 비어 있다.
+func Slot(text string) string {
+	if m := slot.FindStringSubmatch(text); m != nil {
+		return m[1] + "~" + m[2] + "시"
+	}
+	return ""
+}
+
 // 사람이 봐야 하는 기록과 화면에 쓸 말
 var alerts = map[string]string{
 	"ATTEMPT_FAIL":         "배달하지 못했어요",
@@ -154,10 +162,7 @@ func Apply(d *store.Delivery, events []Event) {
 		place := e.Place
 		switch stage {
 		case store.OutForDelivery:
-			d.Slot = ""
-			if m := slot.FindStringSubmatch(e.Text); m != nil {
-				d.Slot = m[1] + "~" + m[2] + "시"
-			}
+			d.Slot = Slot(e.Text)
 		case store.Delivered:
 			if m := door.FindString(e.Text); m != "" {
 				place = m

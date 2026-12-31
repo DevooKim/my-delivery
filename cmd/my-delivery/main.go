@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DevooKim/my-delivery/internal/app"
+	"github.com/DevooKim/my-delivery/internal/coupang"
 	"github.com/DevooKim/my-delivery/internal/mail"
 	"github.com/DevooKim/my-delivery/internal/push"
 	"github.com/DevooKim/my-delivery/internal/store"
@@ -50,6 +51,10 @@ func run() error {
 		Track:  &track.Client{URL: cmp.Or(os.Getenv("TRACKER_URL"), "http://127.0.0.1:4000/graphql"), Key: os.Getenv("TRACKER_KEY")},
 		Push:   &push.Client{Key: key, Subject: "https://github.com/DevooKim/my-delivery"},
 		Static: web.Static,
+	}
+	if browser := os.Getenv("COUPANG_BROWSER"); browser != "" {
+		c := &coupang.Client{URL: browser}
+		a.Coupang, a.LoginURL = c.Order, os.Getenv("COUPANG_LOGIN_URL")
 	}
 
 	gmail := mail.Account{Name: "Gmail", Addr: "imap.gmail.com:993", User: os.Getenv("GMAIL_USER"),

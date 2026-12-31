@@ -213,8 +213,8 @@ b { font-weight: 600; }
 #notices:first-child > :first-child { margin-top: 0; }
 .notice p { font-size: 14px; line-height: 20px; color: var(--ink-2); }
 .notice b { display: block; font-size: 15px; line-height: 24px; color: var(--ink); }
-.notice button { flex: none; height: 36px; padding: 0 12px; border-radius: 10px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 500; transition: transform .15s; }
-.notice button:active { transform: scale(.97); }
+.notice button, .notice a { flex: none; height: 36px; padding: 0 12px; border-radius: 10px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 500; line-height: 36px; text-decoration: none; transition: transform .15s; }
+.notice button:active, .notice a:active { transform: scale(.97); }
 
 /* 테이프 롤이 굴러가며 진행선을 붙인다. */
 .tape { position: relative; margin: 0 20px; padding-top: 28px; }

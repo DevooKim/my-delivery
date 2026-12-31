@@ -18,6 +18,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/DevooKim/my-delivery/internal/coupang"
 	"github.com/DevooKim/my-delivery/internal/mail"
 	"github.com/DevooKim/my-delivery/internal/push"
 	"github.com/DevooKim/my-delivery/internal/store"
@@ -152,9 +153,9 @@ func TestCoupangFollowsPromise(t *testing.T) {
 		{day(31, 7, 0), day(31, 7, 0), store.Delivered},
 		{day(31, 23, 59), day(31, 23, 0), store.OutForDelivery}, // 시각 없이 날짜만 약속함
 	} {
-		d := &store.Delivery{Due: c.by.Format(time.DateOnly), Steps: [5]*store.Step{store.Delivered: {At: c.by}}}
-		if promised(d, c.now); d.Stage != c.want {
-			t.Errorf("약속 %v, 지금 %v: 단계 %d, 기대 %d", c.by, c.now, d.Stage, c.want)
+		d := &store.Delivery{By: c.by}
+		if promised(d, c.now); d.Stage != c.want || !d.Guess || d.Due != "2026-12-31" || (d.Steps[store.Delivered] != nil) != (c.want == store.Delivered) {
+			t.Errorf("약속 %v, 지금 %v: %+v, 기대 단계 %d", c.by, c.now, d, c.want)
 		}
 	}
 
@@ -167,7 +168,68 @@ func TestCoupangFollowsPromise(t *testing.T) {
 		t.Errorf("등록: %+v", d)
 	}
 	if w.asked != 0 || w.sent.Load() != 0 {
-		t.Errorf("조회 %d번, 알림 %d번. 쿠팡은 둘 다 하지 않는다", w.asked, w.sent.Load())
+		t.Errorf("조회 %d번, 알림 %d번. 짐작한 단계로는 둘 다 하지 않는다", w.asked, w.sent.Load())
+	}
+}
+
+func TestCoupangOrderPage(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	w := newWorld(t)
+	var boxes []coupang.Box
+	var problem error
+	w.Coupang = func(_ context.Context, order string) ([]coupang.Box, error) {
+		if order != "1000000000001" {
+			t.Errorf("주문번호 %s", order)
+		}
+		return boxes, problem
+	}
+	w.LoginURL = "https://login.example"
+	endOfDay := time.Date(now.In(store.KST).Year(), now.In(store.KST).Month(), now.In(store.KST).Day(), 23, 59, 0, 0, store.KST)
+	for _, number := range []string{"1000000000001", "1000000000001-2"} {
+		p := parcel(number, now)
+		p.Carrier, p.Courier, p.By, p.Slot = "", "쿠팡 로켓배송", endOfDay.AddDate(0, 0, 1), "7시 전"
+		w.register(ctx, p)
+	}
+
+	problem = coupang.ErrLogin
+	w.refresh(ctx)
+	if d := w.get("1000000000001"); !d.Guess || d.Stage != store.Registered || !strings.Contains(string(w.snapshot()), `"login":"https://login.example"`) {
+		t.Errorf("로그인이 풀림: %+v %s", d, w.snapshot())
+	}
+
+	// 첫 묶음은 쿠팡이, 둘째 묶음은 CJ대한통운이 배달한다
+	problem = nil
+	boxes = []coupang.Box{
+		{Invoice: "10000000000001", Courier: "로켓배송", Message: "내일(금) 새벽 7시 전 도착 보장", Promise: endOfDay.AddDate(0, 0, 1),
+			Events: []track.Event{{Code: "IN_TRANSIT", Place: "송파1", At: now}}},
+		{Invoice: "500000000001", Courier: "CJ 대한통운"},
+	}
+	w.happen("AT_PICKUP", "성남분당", "")
+	w.refresh(ctx)
+	if d := w.get("1000000000001"); d.Guess || d.Stage != store.InTransit || d.Slot != "7시 전" || d.Steps[2].Place != "송파1" || d.Due != endOfDay.AddDate(0, 0, 1).Format(time.DateOnly) {
+		t.Errorf("로켓배송: %+v", d)
+	}
+	if d := w.get("1000000000001-2"); d.Number != "500000000001" || d.Carrier != "kr.cjlogistics" || d.Courier != "CJ대한통운" || d.Stage != store.PickedUp || d.Slot != "" {
+		t.Errorf("일반 택배로 넘김: %+v", d)
+	}
+	if strings.Contains(string(w.snapshot()), "login.example") {
+		t.Error("로그인했는데 안내가 남아 있다")
+	}
+	w.register(ctx, mail.Parcel{Number: "1000000000001-2", By: endOfDay, At: now})
+	w.Store.View(func(s *store.State) {
+		if len(s.Deliveries) != 2 {
+			t.Errorf("같은 주문 메일로 다시 등록했다: %d건", len(s.Deliveries))
+		}
+	})
+	if got := w.sent.Swap(0); got != 2 {
+		t.Errorf("알림 %d번, 기대 2번", got)
+	}
+
+	// 다시 막히면 본 데서부터 약속으로 짐작한다
+	boxes, problem = nil, coupang.ErrLogin
+	w.refresh(ctx)
+	if d := w.get("1000000000001"); !d.Guess || d.Stage != store.InTransit || w.sent.Load() != 0 {
+		t.Errorf("다시 막힘: %+v", d)
 	}
 }
 
@@ -205,6 +267,7 @@ func TestNews(t *testing.T) {
 		{store.Delivery{Stage: 1, Steps: [5]*store.Step{1: at("성남분당")}, Due: "2026-12-31"}, "택배사가 상품을 가져갔어요", "드리퍼 · 내일 도착 예정"},
 		{store.Delivery{Stage: 2, Steps: [5]*store.Step{2: at("옥천HUB")}, Due: "2026-12-29"}, "배송지로 이동 중이에요", "드리퍼 · 옥천HUB"},
 		{store.Delivery{Stage: 3, Steps: [5]*store.Step{3: at("서울마포")}, Slot: "13~15시"}, "오늘 13~15시에 도착해요", "드리퍼 · 배달 출발"},
+		{store.Delivery{Stage: 3, Steps: [5]*store.Step{3: at("송파1")}, Due: "2026-12-31", Slot: "7시 전"}, "내일 7시 전에 도착해요", "드리퍼 · 배달 출발"}, // 쿠팡 새벽배송
 		{store.Delivery{Stage: 3, Steps: [5]*store.Step{3: {At: now.AddDate(0, 0, -1)}}, Slot: "13~15시"}, "배달을 시작했어요", "드리퍼"},
 		{store.Delivery{Stage: 3, Steps: [5]*store.Step{3: at("서울마포")}, Alert: "배달하지 못했어요", Note: "고객부재"}, "배달하지 못했어요", "드리퍼 · 고객부재"},
 		{store.Delivery{Stage: 4, Steps: [5]*store.Step{4: at("서울마포")}}, "도착했어요", "드리퍼 · 12:00"},

@@ -41,23 +41,25 @@ const dots = (...parts) => short(parts.filter(Boolean).join(' · '));
 const spaced = n => /\D/.test(n) ? n : n.length === 13 ? n.replace(/(.{5})(.{4})/, '$1 $2 ') : n.replace(/.{4}(?=.)/g, '$& ');
 
 const DOOR = /문\s?앞|경비실|관리실|택배함|소화전/; // 서버(internal/track)와 같은 목록
+// carrier가 없으면 쿠팡이 직접 배달한다. 주문 화면을 못 봤을 때(guess)는 주문 메일에 적힌 도착 약속만 안다
 function headline(d) {
   const { at, place } = d.steps[d.stage] ?? {}, left = daysLeft(d);
-  // carrier가 없는 쿠팡은 조회할 수 없어 주문 메일에 적힌 도착 약속만 안다
-  if (!d.carrier) return [d.stage === 4 ? '도착했을 시간이에요' : [arrival(d), d.slot, '도착'].filter(Boolean).join(' '), dots(d.courier, '주문 메일 기준')];
+  const promise = [arrival(d), d.slot, '도착'].filter(Boolean).join(' ');
+  if (d.guess) return [d.stage === 4 ? '도착했을 시간이에요' : promise, dots(d.courier, '주문 메일 기준')];
   if (d.alert) return [d.alert, dots(d.note || d.courier)];
-  if (d.stage === 0) return ['출발 준비 중', dots('송장 확인', d.courier)];
+  if (d.stage === 0 && d.carrier) return ['출발 준비 중', dots('송장 확인', d.courier)];
   if (d.stage === 4) return [DOOR.test(place) ? `${place}에 도착` : '도착했어요', dots('배달 완료', clock(at))];
-  const sub = Date.now() - new Date(d.checked) > 3 * 36e5 ? dots('조회가 안 되고 있어요', d.courier) : dots(['', '집화 완료', '이동 중', '배달 중'][d.stage], place);
+  const sub = Date.now() - new Date(d.checked) > 3 * 36e5 ? dots('조회가 안 되고 있어요', d.courier) : dots(['상품 준비 중', '집화 완료', '이동 중', '배달 중'][d.stage], place || d.courier);
   if (left < 0) return ['늦어지고 있어요', sub];
+  if (!d.carrier) return [promise, sub];
   if (d.stage === 3) return [d.slot ? `오늘 ${d.slot} 도착` : '오늘 도착', sub];
   return [`${arrival(d)} 도착 예정`, sub];
 }
 const eta = d => d.alert ? '확인 필요' : d.stage === 0 && d.carrier ? '출발 전' : d.stage === 4 ? day(d.steps[4].at) : daysLeft(d) < 0 ? '지연' : d.stage === 3 ? d.slot || '오늘' : arrival(d);
 const when = (d, i) => {
   if (d.steps[i]) return `${day(d.steps[i].at)} ${clock(d.steps[i].at)}`;
-  if (i < 4 || d.stage < 1 || d.alert || daysLeft(d) < 0) return '';
-  return d.stage === 3 ? `오늘 ${d.slot || '중'}` : `${arrival(d)} 예정`;
+  if (i < 4 || d.stage < 1 && d.carrier || d.alert || daysLeft(d) < 0) return '';
+  return d.due && d.slot ? `${arrival(d)} ${d.slot}` : d.stage === 3 ? `오늘 ${d.slot || '중'}` : `${arrival(d)} 예정`;
 };
 
 /* ---------- 움직임 ---------- */
@@ -126,16 +128,15 @@ const lists = () => {
 const home = () => `${heroId ? `<div class="tape" data-flip="tape"><div class="track"><i></i></div><div class="carry"><svg class="spool"><use href="#spool"/></svg></div>
     <ol>${STEP.map(s => `<li>${s}</li>`).join('')}</ol></div>` : ''}
   <div id="notices">${noticeHTML}</div><div id="lists">${lists()}</div>`;
-const steps = `<div class="steps" data-flip="steps"><div class="rail"><i></i></div><div class="carry"><svg class="spool"><use href="#spool"/></svg></div>
-    <ol>${STEP_FULL.map(s => `<li><b>${s}</b><time><span class="r"></span></time><span class="where"><span class="r"></span></span></li>`).join('')}</ol></div>`;
-const order = d => d.number.split('-')[0]; // 한 주문이 나뉘어 오면 둘째부터 -2가 붙는다
+const steps = d => `<div class="steps" data-flip="steps"><div class="rail"><i></i></div><div class="carry"><svg class="spool"><use href="#spool"/></svg></div>
+    <ol>${[d.order ? '주문 확인' : STEP_FULL[0], ...STEP_FULL.slice(1)].map(s => `<li><b>${s}</b><time><span class="r"></span></time><span class="where"><span class="r"></span></span></li>`).join('')}</ol></div>`;
+const order = d => d.order.split('-')[0]; // 한 주문이 나뉘어 오면 둘째부터 -2가 붙는다
 const detail = d => `
-  ${d.carrier ? steps : ''}
+  ${d.guess ? '' : steps(d)}
   <dl class="info" data-flip="info">
     <div><dt>상품</dt><dd>${esc(d.item)}</dd></div>
-    ${d.carrier
-      ? `<div><dt>송장번호</dt><dd>${spaced(d.number)}<small>${d.courier}</small></dd><button class="copy" data-copy="${d.number}"><span class="r"><span>복사</span></span></button></div>`
-      : `<div><dt>주문번호</dt><dd>${order(d)}<small>${esc(d.courier)}</small></dd><a class="copy" href="https://link.coupang.com/re/MYORDERDETAIL?pageKey=${order(d)}" target="_blank" rel="noopener">쿠팡에서 보기</a></div>`}
+    ${d.carrier ? `<div><dt>송장번호</dt><dd>${spaced(d.number)}<small>${d.courier}</small></dd><button class="copy" data-copy="${d.number}"><span class="r"><span>복사</span></span></button></div>` : ''}
+    ${d.order ? `<div><dt>주문번호</dt><dd>${order(d)}<small>${d.carrier ? '쿠팡' : esc(d.courier)}</small></dd><a class="copy" href="https://link.coupang.com/re/MYORDERDETAIL?pageKey=${order(d)}" target="_blank" rel="noopener">쿠팡에서 보기</a></div>` : ''}
     <div><dt>가져온 메일</dt><dd>${esc(d.subject)}<small>${esc(d.shop)}</small></dd></div>
   </dl>`;
 
@@ -230,7 +231,7 @@ function apply(next) {
   const before = focus();
   deliveries = next;
   const now = focus();
-  if (!before || !settled() || route() !== openId) return show(route());
+  if (!before || !settled() || route() !== openId || before.guess !== now.guess) return show(route());
   morph(() => {
     if (!openId) $('lists').innerHTML = lists();
     paint();
@@ -287,13 +288,14 @@ function connect() {
 }
 
 /* ---------- 알림 ---------- */
-const notice = (title, body, button = '') => `<div class="notice"><p><b>${title}</b>${body}</p>${button && `<button data-push>${button}</button>`}</div>`;
+const notice = (title, body, button = '') => `<div class="notice"><p><b>${title}</b>${body}</p>${button}</div>`;
 let pushProblem = '';
 async function notices() {
   if (!server) return;
   const push = await pushState();
   const html = (server.mail ?? []).filter(m => m.error).map(m => notice(`${m.name} 메일을 확인할 수 없어요`, m.error)).join('')
-    + (push === 'off' ? notice('배송 상태가 바뀌면 알려드릴게요', pushProblem, '알림 켜기') : push === 'install' ? notice('알림을 받으려면 앱으로 추가해 주세요', '공유 버튼을 누르고 ‘홈 화면에 추가’를 고르세요.') : '');
+    + (server.login ? notice('쿠팡에 로그인해 주세요', '실제 배송 상태를 볼 수 있어요.', `<a href="${esc(server.login)}" target="_blank" rel="noopener">로그인</a>`) : '')
+    + (push === 'off' ? notice('배송 상태가 바뀌면 알려드릴게요', pushProblem, '<button data-push>알림 켜기</button>') : push === 'install' ? notice('알림을 받으려면 앱으로 추가해 주세요', '공유 버튼을 누르고 ‘홈 화면에 추가’를 고르세요.') : '');
   if (html === noticeHTML) return;
   noticeHTML = html;
   if ($('notices')) morph(() => $('notices').innerHTML = html);
