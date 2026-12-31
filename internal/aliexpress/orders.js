@@ -2,7 +2,7 @@
 // 화면이 쓰는 조회 함수를 그대로 불러, 화면을 한 번만 열고 여러 주문을 묻는다.
 (async ids => {
   if (document.readyState !== 'complete' || location.href === 'about:blank') return null;
-  if (location.host.startsWith('login.')) return { stuck: true };
+  if (/login/.test(location.host + location.pathname)) return { stuck: true };
   if (!window.lib?.mtop) return null;
   const orders = {};
   try {
