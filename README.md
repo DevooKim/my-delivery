@@ -39,7 +39,7 @@ COUPANG_BROWSER=http://browser:9223 docker compose --profile coupang up --build
 ```
 
 <http://localhost:8081>에서 쿠팡에 한 번 로그인한다. 비밀번호는 저장하지 않고 로그인 상태만 볼륨에 남는다. 앱은 배송 중인 주문의 화면만 30분에 한 번 이하로 읽는다.
-이 브라우저는 로그인한 계정 그 자체다. 원격 화면(8080)은 본인만, 디버깅 포트(9223)는 앱만 닿게 둔다. 정식 Chrome이 필요해 amd64에서만 돈다.
+이 브라우저는 로그인한 계정 그 자체다. 원격 화면(8080)은 본인만, 디버깅 포트(9223)는 앱만 닿게 둔다. `ALLOW_FROM`에 기기 주소를 띄어 적으면 그 기기만 원격 화면에 들인다. 앞단이 `X-Forwarded-For`를 덮어쓸 때만 안전하다(Tailscale Serve는 덮어쓴다). 정식 Chrome이 필요해 amd64에서만 돈다.
 
 ## 개발
 
