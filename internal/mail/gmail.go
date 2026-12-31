@@ -184,7 +184,7 @@ func (g *Gmail) read(ctx context.Context, id string) error {
 	found, subject, err := Parse(raw, time.UnixMilli(m.At))
 	if err != nil {
 		log.Printf("메일을 읽지 못함: %v", err)
-	} else if len(found) == 0 && shipping.MatchString(subject) && !returning.MatchString(subject) {
+	} else if len(found) == 0 && shipping.MatchString(subject) && !returned(subject) {
 		log.Printf("메일에서 송장을 찾지 못함: %s", subject)
 	}
 	for _, p := range found {

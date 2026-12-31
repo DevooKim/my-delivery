@@ -24,6 +24,7 @@ import (
 // Parcel은 메일에서 찾은 배송 하나다. 주문만 알리는 메일이면 Carrier가 비고 Number는 주문번호다.
 type Parcel struct {
 	Carrier, Courier, Number string
+	Order                    string // 송장번호와 함께 적힌 주문번호. 알리만 있다
 	Item, Shop, Subject      string
 	At                       time.Time // 메일을 받은 때
 	By                       time.Time // 쿠팡이 약속한 도착 시각. 다른 쇼핑몰은 비어 있다
@@ -95,7 +96,6 @@ var couriers = []courier{
 }
 
 var (
-	// 우리에게 오는 배송이 아닌 메일
 	returning = regexp.MustCompile(`반품|환불|취소|수거|회수`)
 	shipping  = regexp.MustCompile(`배송|발송|출고|송장|택배`)
 
@@ -106,6 +106,8 @@ var (
 	otherNumber = regexp.MustCompile(`(?:(?:주문|결제|승인|등록|신고|계좌|카드|상품|고객|회원|예약|문의)\s*(?:번호|코드)|(?:전화|팩스|연락처|휴대폰|고객센터)\s*(?:번호)?)\s*[:：]?\s*$`)
 	// 알리 메일의 제목에 적힌 송장번호. 16자리는 주문번호다
 	aliNumber = regexp.MustCompile(`\b(?:[A-Z]{2}\d{9}[A-Z]{2}|\d{10,14})\b`)
+	aliSent   = regexp.MustCompile(`^(\d{16}) 주문 건: .*(?:발송|수거)`)
+	aliLink   = regexp.MustCompile(`aliexpress\.com/\S*\bo_ids=(\d{16})`)
 	postal    = regexp.MustCompile(`\b[A-Z]{2}\d{9}[A-Z]{2}\b`)
 	numeric   = regexp.MustCompile(`^\d{9,14}$`)
 
@@ -130,6 +132,11 @@ var (
 	encoded   = mime.WordDecoder{CharsetReader: charset.Reader}
 )
 
+// returned는 우리에게 오는 배송이 아닌 메일인지 본다. 알리는 택배사가 물건을 받아 간 것도 수거라고 적는다.
+func returned(subject string) bool {
+	return returning.MatchString(strings.Replace(subject, "배송업체 수거", "", 1))
+}
+
 // Parse는 메일 원문에서 송장을 찾는다. 배송 메일이 아니면 빈 목록을 준다.
 func Parse(r io.Reader, at time.Time) (parcels []Parcel, subject string, err error) {
 	m, err := mail.CreateReader(r)
@@ -138,7 +145,7 @@ func Parse(r io.Reader, at time.Time) (parcels []Parcel, subject string, err err
 	}
 	subject, _ = m.Header.Subject()
 	subject = strings.Join(strings.Fields(subject), " ")
-	if returning.MatchString(subject) {
+	if returned(subject) {
 		return nil, subject, nil
 	}
 	var text strings.Builder
@@ -166,9 +173,18 @@ func Parse(r io.Reader, at time.Time) (parcels []Parcel, subject string, err err
 	case strings.HasSuffix(host, "coupang.com"):
 		parcels = coupang(body, at.In(store.KST))
 	case strings.HasSuffix(host, "aliexpress.com"):
-		// 알리는 택배사를 적지 않지만, 국내 배송까지 Cainiao에서 한 번에 조회된다
+		shop = "AliExpress" // 보낸 사람 이름이 transaction일 때도 있다
+		p := Parcel{Item: itemBetween(items(body), 0, len(body))}
 		if n := aliNumber.FindString(subject); n != "" {
-			parcels = []Parcel{{Carrier: "cn.cainiao.global", Courier: "알리 국제배송", Number: n, Item: itemBetween(items(body), 0, len(body))}}
+			// 알리는 택배사를 적지 않지만, 국내 배송까지 Cainiao에서 한 번에 조회된다
+			p.Carrier, p.Courier, p.Number = "cn.cainiao.global", "알리 국제배송", n
+			if order := aliLink.FindStringSubmatch(body); order != nil {
+				p.Order = order[1]
+			}
+			parcels = []Parcel{p}
+		} else if order := aliSent.FindStringSubmatch(subject); order != nil { // 송장번호는 나중 메일에 온다
+			p.Courier, p.Number = shop, order[1]
+			parcels = []Parcel{p}
 		}
 	default:
 		if parcels = find(body); len(parcels) == 0 && (strings.HasSuffix(host, "29cm.co.kr") || strings.HasSuffix(host, "navercorp.com")) {
@@ -203,7 +219,7 @@ func tidy(s string) string {
 // 글자 흐름을 끊지 않는 태그. 나머지 태그는 줄을 바꾼다.
 var inline = map[string]bool{"a": true, "b": true, "strong": true, "span": true, "font": true, "em": true, "i": true, "u": true, "small": true}
 
-// plain은 HTML을 글자로 바꾼다. 택배사 조회 링크와 쿠팡 주문 링크는 번호가 들어 있어 주소도 한 줄로 남긴다.
+// plain은 HTML을 글자로 바꾼다. 택배사 조회 링크와 쿠팡, 알리의 주문 링크는 번호가 들어 있어 주소도 한 줄로 남긴다.
 func plain(r io.Reader) string {
 	var out strings.Builder
 	z := html.NewTokenizer(r)
@@ -231,7 +247,7 @@ func plain(r io.Reader) string {
 				}
 				// 쇼핑몰의 클릭 집계 주소 안에 택배사 주소가 감싸여 있기도 하다
 				href, err := url.QueryUnescape(attr.Val)
-				if err == nil && (coupangOrder.MatchString(href) || slices.ContainsFunc(couriers, func(c courier) bool { return c.re.MatchString(href) })) {
+				if err == nil && (coupangOrder.MatchString(href) || aliLink.MatchString(href) || slices.ContainsFunc(couriers, func(c courier) bool { return c.re.MatchString(href) })) {
 					fmt.Fprintf(&out, "\n%s\n", strings.Join(strings.Fields(href), "%20"))
 				}
 			}

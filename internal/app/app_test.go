@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -231,6 +232,59 @@ func TestCoupangOrderPage(t *testing.T) {
 	w.refresh(ctx)
 	if d := w.get("1000000000001"); !d.Guess || d.Stage != store.InTransit || w.sent.Load() != 0 {
 		t.Errorf("다시 막힘: %+v", d)
+	}
+}
+
+func TestLateCoupangIsChecked(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	w := newWorld(t)
+	problem := errors.New("화면이 열리지 않는다")
+	w.Coupang = func(context.Context, string) ([]coupang.Box, error) {
+		if problem != nil {
+			return nil, problem
+		}
+		return []coupang.Box{{Courier: "로켓배송", Events: []track.Event{{Code: "OUT_FOR_DELIVERY", Place: "송파1", At: now}}}}, nil
+	}
+	for number, by := range map[string]time.Time{"1000000000001": now.Add(-time.Hour), "1000000000002": now.Add(-72 * time.Hour)} {
+		p := parcel(number, by.Add(-20*time.Hour))
+		p.Carrier, p.By = "", by
+		w.register(ctx, p)
+		if d := w.get(number); !d.Guess || d.Stage != store.Delivered {
+			t.Errorf("약속한 때가 지남: %+v", d)
+		}
+	}
+	problem = nil
+	w.refresh(ctx)
+	if d := w.get("1000000000001"); d.Guess || d.Stage != store.OutForDelivery || d.Steps[store.Delivered] != nil {
+		t.Errorf("도착했다고 짐작했지만 아직 배달 중: %+v", d)
+	}
+	if d := w.get("1000000000002"); !d.Guess {
+		t.Errorf("오래된 주문을 다시 열었다: %+v", d)
+	}
+}
+
+func TestWaybillMailFillsWaitingOrder(t *testing.T) {
+	ctx, now := context.Background(), time.Now()
+	w := newWorld(t)
+	order := mail.Parcel{Courier: "AliExpress", Number: "1120000000000001", Item: "조명", Shop: "AliExpress", Subject: "배송업체 수거 완료", At: now.Add(-2 * time.Hour)}
+	w.register(ctx, order)
+	w.register(ctx, mail.Parcel{Carrier: "cn.cainiao.global", Courier: "알리 국제배송", Number: "990000000001", Order: order.Number, Item: "조명", Shop: "AliExpress", Subject: "도착국 도착", At: now})
+	w.register(ctx, order)
+	w.Store.View(func(s *store.State) {
+		if len(s.Deliveries) != 1 {
+			t.Fatalf("%d건으로 나뉘었다", len(s.Deliveries))
+		}
+		if d := s.Deliveries[0]; d.Number != "990000000001" || d.Order != order.Number || d.Carrier == "" || !d.Steps[0].At.Equal(order.At) {
+			t.Errorf("%+v", d)
+		}
+	})
+	if got := w.sent.Load(); got != 1 {
+		t.Errorf("송장을 찾은 것만 알려야 하는데 %d번 알렸다", got)
+	}
+	// 같은 주문이 상자 둘로 나뉘어 오면 둘째는 따로 보여 준다
+	w.register(ctx, mail.Parcel{Carrier: "cn.cainiao.global", Courier: "알리 국제배송", Number: "990000000002", Order: order.Number, Item: "조명", Shop: "AliExpress", Subject: "도착국 도착", At: now})
+	if w.get("990000000002").Number == "" || w.get("990000000001").Number == "" {
+		t.Error("둘째 상자가 첫 상자를 덮었다")
 	}
 }
 

@@ -104,7 +104,7 @@ func (a *App) register(ctx context.Context, p mail.Parcel) {
 		return
 	}
 	d := &store.Delivery{
-		Number: p.Number, Carrier: p.Carrier, Courier: p.Courier,
+		Number: p.Number, Order: p.Order, Carrier: p.Carrier, Courier: p.Courier,
 		Item: p.Item, Shop: p.Shop, Subject: p.Subject,
 		Steps: [5]*store.Step{{At: p.At, Place: p.Shop + " 메일"}},
 	}
@@ -113,7 +113,13 @@ func (a *App) register(ctx context.Context, p mail.Parcel) {
 	}
 	a.lookup(ctx, d) // 조회가 안 돼도 등록은 한다
 	a.Store.Update(func(s *store.State) {
-		if known = s.Find(d.Number) != nil; !known {
+		if known = s.Find(d.Number) != nil; known {
+			return
+		}
+		if of := s.Find(p.Order); p.Order != "" && of != nil && of.Carrier == "" { // 송장번호를 기다리던 주문이다
+			d.Steps[0] = of.Steps[0]
+			*of = *d
+		} else {
 			s.Deliveries = append(s.Deliveries, d)
 		}
 	})
@@ -145,7 +151,7 @@ func (a *App) coupang(ctx context.Context, d *store.Delivery) {
 	}
 	box := boxes[nth]
 	if d.Guess {
-		d.Guess, d.Stage = false, store.Registered
+		d.Guess, d.Stage, d.Steps[store.Delivered] = false, store.Registered, nil
 	}
 	if id, name := mail.Courier(box.Courier, box.Invoice); id != "" {
 		d.Number, d.Carrier, d.Courier, d.Due, d.Slot = box.Invoice, id, name, "", ""
@@ -203,7 +209,8 @@ func (a *App) refresh(ctx context.Context) {
 	a.Store.View(func(s *store.State) {
 		expired = slices.ContainsFunc(s.Deliveries, old)
 		for _, d := range s.Deliveries {
-			if d.Stage < store.Delivered && !old(d) {
+			late := d.Guess && time.Since(d.By) < 48*time.Hour // 도착했다고 짐작했을 뿐이니 늦게 오는지 더 본다
+			if (d.Stage < store.Delivered || late) && !old(d) {
 				active = append(active, *d)
 			}
 		}

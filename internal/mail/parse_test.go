@@ -81,7 +81,14 @@ func TestParse(t *testing.T) {
 			eml("AliExpress <a@notice.aliexpress.com>", "운송장 번호 RR000000001CN: 배송 완료", "text/plain", ""),
 			"AliExpress|AliExpress 상품|cn.cainiao.global|RR000000001CN"},
 		{"알리: 아직 주문번호만 있음",
-			eml("AliExpress <a@notice.aliexpress.com>", "1120000000000001 주문 건: 상품 발송 완료", "text/plain", "1120000000000001 주문 건이 발송되었습니다."), ""},
+			eml("AliExpress <a@notice.aliexpress.com>", "1120000000000001 주문 건: 상품 발송 완료", "text/plain", "1120000000000001 주문 건이 발송되었습니다."),
+			"AliExpress|AliExpress 상품||1120000000000001"},
+		{"알리: 택배사가 받아 간 것을 수거라고 적고, 보낸 사람 이름이 쇼핑몰이 아님",
+			eml("transaction <a@notice.aliexpress.com>", "1120000000000001 주문 건: 배송업체 수거 완료", "text/html",
+				`<a href="https://www.aliexpress.com/ssr/1/x?a=1&amp;o_ids=1120000000000001">배송 현황 보기</a><p>.</p><p>배송 상품 상세</p><p>.</p><p>접이식 책상 조명 ...</p><p>White</p><p>x1</p>`),
+			"AliExpress|접이식 책상 조명||1120000000000001"},
+		{"알리: 배송이 아니라 문의 답변", eml("AliExpress <a@notice.aliexpress.com>", "AliExpress 문의에 대한 후속 조치 1120000000000001 외 2건", "text/plain", ""), ""},
+		{"알리: 환불", eml("AliExpress <a@notice.aliexpress.com>", "1120000000000001 주문 건: 발송 전 환불 완료", "text/plain", ""), ""},
 
 		{"표의 줄마다 열 자리 주문번호가 있음",
 			eml("shop <a@shop.kr>", "발송 안내", "text/html",
@@ -121,6 +128,15 @@ func TestParse(t *testing.T) {
 				t.Errorf("찾은 송장\n%s\n기대한 송장\n%s", s, c.want)
 			}
 		})
+	}
+}
+
+// 주문번호만 알던 배송에 송장번호를 채우려면 송장 메일에서도 주문번호를 알아야 한다
+func TestAliExpressWaybillKnowsItsOrder(t *testing.T) {
+	parcels, _, err := Parse(strings.NewReader(eml("AliExpress <a@notice.aliexpress.com>", "송장번호 990000000001: 도착국 국가/지역 도착", "text/html",
+		`<a href="https://www.aliexpress.com/ssr/1/x?a=1&amp;o_ids=1120000000000001%2C1120000000000002&amp;b=2">배송 현황 보기</a>`)), time.Now())
+	if err != nil || len(parcels) != 1 || parcels[0].Number != "990000000001" || parcels[0].Order != "1120000000000001" {
+		t.Errorf("%+v %v", parcels, err)
 	}
 }
 
