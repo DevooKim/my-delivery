@@ -43,6 +43,8 @@ const spaced = n => /\D/.test(n) ? n : n.length === 13 ? n.replace(/(.{5})(.{4})
 const DOOR = /문\s?앞|경비실|관리실|택배함|소화전/; // 서버(internal/track)와 같은 목록
 // 주문만 알고 송장번호를 모르는 배송. 쿠팡은 도착 약속(by)이 있어 따로 본다
 const waiting = d => !d.carrier && !d.by;
+// 이동 장면의 탈것. 조회 기록에는 배인지 비행기인지 나오지 않는다. 알리는 웨이하이에서 배로 오고, 다른 해외 배송은 대개 비행기다
+const ride = d => d.courier.includes('로켓') ? 'rocket' : { 'cn.cainiao.global': 'ship', overseas: 'plane' }[d.carrier] ?? 'truck';
 // 쿠팡이 직접 배달하면 carrier가 없다. 주문 화면을 못 봤을 때(guess)는 주문 메일에 적힌 도착 약속만 안다
 function headline(d) {
   const { at, place } = d.steps[d.stage] ?? {}, left = daysLeft(d);
@@ -111,7 +113,16 @@ const TILE = [
   '<path fill="#dfeaea" d="M4 14h12v26H4zM32 10h12v30H32z"/><use href="#van" x="3" y="17" width="43" height="25"/><use href="#wheel" x="9" y="36" width="7" height="7"/><use href="#wheel" x="34" y="36" width="7" height="7"/>',
   '<path fill="#4b6863" d="M22 8h18v32H22z"/><path fill="#c9d0d0" d="M25 24h6v2h-6z"/><use href="#box" x="8" y="24" width="22" height="17"/><use href="#label" x="20" y="32" width="7" height="5"/>',
 ];
-const tile = s => `<svg viewBox="0 0 48 48" aria-hidden="true"><path class="ground" d="M0 39h48v9H0z"/>${s === 2 || s === 3 ? '<path class="dash" d="M0 45h48"/>' : ''}${TILE[s]}</svg>`;
+const ROCKET = '<g transform="rotate(-14 24 24)"><path fill="#ffb648" d="M9 20l-9 5 9 5z"/><use href="#rocket" x="7" y="14" width="38" height="22"/><use href="#box" x="16.500" y="23" width="7.400" height="5.800"/></g>';
+const RIDE_TILE = {
+  ship: { 2: '<circle cx="37" cy="10" r="4" fill="#f3ebd0"/><use href="#ship" x="1" y="16" width="46" height="20.300"/><use href="#box" x="21.500" y="23" width="7" height="5.500"/><path fill="#26396a" d="M0 35q4-3 8 0t8 0 8 0 8 0 8 0 8 0v13H0z"/>' },
+  plane: { 2: '<circle cx="37" cy="10" r="4" fill="#f3ebd0"/><g transform="rotate(-6 24 24)"><use href="#plane" x="1" y="14" width="46" height="20.300"/><use href="#box" x="20.500" y="20.500" width="6.600" height="5.200"/></g><path fill="#475b87" d="M0 43a6 6 0 0 1 11-1 8 8 0 0 1 14 0 7 7 0 0 1 12 0 7 7 0 0 1 11 1v5H0z"/>' },
+  rocket: { 2: `<circle cx="38" cy="9" r="4" fill="#f3ebd0"/>${ROCKET}`, 3: `<path fill="#dfeaea" d="M3 16h10v26H3zM34 22h11v20H34z"/>${ROCKET}` },
+};
+const tile = d => {
+  const own = RIDE_TILE[ride(d)]?.[d.stage], moving = d.stage === 2 || d.stage === 3;
+  return `<svg viewBox="0 0 48 48" aria-hidden="true"><path class="ground" d="M0 39h48v9H0z"/>${moving ? '<path class="dash" d="M0 45h48"/>' : ''}${own ?? TILE[d.stage]}</svg>`;
+};
 
 // 단계가 바뀌면 그림과 글의 키도 바뀌어서 morph가 새로 들어온 것으로 움직인다
 const row = d => {
@@ -120,7 +131,7 @@ const row = d => {
     ? `<span data-flip="courier:${id}">${esc(d.courier)}</span><span data-flip="no:${id}">${d.carrier ? spaced(id) : d.slot}</span>`
     : `<span data-flip="meta:${id}:${d.stage}">${esc(text)}</span>`;
   return `<li data-flip="row:${id}"><button class="row${d.stage === 4 ? ' got' : ''}" data-id="${id}">
-    <span class="tile" data-stage="${d.stage}" data-flip="tile:${id}:${d.stage}">${tile(d.stage)}</span>
+    <span class="tile" data-stage="${d.stage}" data-flip="tile:${id}:${d.stage}">${tile(d)}</span>
     <span><b data-flip="title:${id}">${esc(d.item)}</b><span class="meta">${meta}</span></span>
     <span class="eta" data-flip="eta:${id}:${d.stage}">${eta(d)}</span></button></li>`;
 };
@@ -160,10 +171,11 @@ const detail = d => {
 function paint() {
   const d = focus(), stage = d?.stage ?? 4;
   const [big, sub] = d ? headline(d) : deliveries ? ['배송이 없어요', '배송 메일이 오면 여기에 올라와요'] : ['연결이 안 돼요', '네트워크나 VPN을 확인해 주세요'];
-  // 앞 단계로 가는 것은 다른 배송을 보는 것이다. 차를 거꾸로 몰지 않고 하늘만 남긴 채 장면을 바꾼다
-  const back = stage < app.dataset.stage;
+  // 앞 단계로 가거나 탈것이 다르면 다른 배송을 보는 것이다. 차를 거꾸로 몰지 않고 하늘만 남긴 채 장면을 바꾼다
+  const by = d ? ride(d) : 'truck', back = stage < app.dataset.stage || app.dataset.ride && app.dataset.ride !== by;
   if (back) app.removeAttribute('data-ready');
   app.dataset.stage = stage;
+  app.dataset.ride = by;
   $('scene').style.background = SKY[stage];
   if (back && !calm.matches) $('art').animate({ opacity: [0, 1] }, { duration: 480, easing: 'ease-out' });
   app.toggleAttribute('data-empty', !d);
