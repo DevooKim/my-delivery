@@ -25,6 +25,7 @@ import (
 	"github.com/DevooKim/my-delivery/internal/push"
 	"github.com/DevooKim/my-delivery/internal/store"
 	"github.com/DevooKim/my-delivery/internal/track"
+	"github.com/DevooKim/my-delivery/web"
 )
 
 type world struct {
@@ -579,5 +580,16 @@ func TestBrokenStateIsNotOverwritten(t *testing.T) {
 	os.WriteFile(path, []byte(`{"deliveries": [`), 0o600)
 	if _, err := store.Open(path); err == nil {
 		t.Error("깨진 파일을 빈 상태로 여겼다")
+	}
+}
+
+// 화면이 부르는 스크립트의 이름이 바뀌면 목업이 조용히 진짜 배송을 보여 주게 된다
+func TestMockupNeverTouchesServer(t *testing.T) {
+	w := newWorld(t)
+	w.Static = web.Static
+	rw := httptest.NewRecorder()
+	w.Handler().ServeHTTP(rw, httptest.NewRequest("GET", "/mockup", nil))
+	if !strings.Contains(rw.Body.String(), `<script src="/mockup.js"></script><script src="/app.js">`) {
+		t.Errorf("%d: 가짜 서버가 app.js보다 먼저 들어가지 않았다", rw.Code)
 	}
 }

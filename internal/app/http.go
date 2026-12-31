@@ -1,12 +1,14 @@
 package app
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"slices"
 	"strings"
@@ -30,6 +32,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/push", a.subscribe)
 	mux.HandleFunc("POST /api/deliveries", a.add)
 	mux.HandleFunc("DELETE /api/deliveries/{number}", a.remove)
+	mux.HandleFunc("GET /mockup", a.mockup)
 	mux.Handle("GET /", http.FileServerFS(a.Static))
 	// 다른 사이트가 몰래 알림 구독을 등록하거나 배송을 고치지 못하게 한다
 	sameOrigin := http.NewCrossOriginProtection().Handler(mux)
@@ -41,6 +44,18 @@ func (a *App) Handler() http.Handler {
 		h.Set("Cache-Control", "no-cache")
 		sameOrigin.ServeHTTP(w, r)
 	})
+}
+
+// mockup은 실제 화면에 지어낸 배송을 넣어 단계별 움직임을 보여 준다. 서버의 배송은 읽지도 고치지도 않는다.
+func (a *App) mockup(w http.ResponseWriter, _ *http.Request) {
+	index, err := fs.ReadFile(a.Static, "index.html")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	script := []byte(`<script src="/app.js">`)
+	w.Write(bytes.Replace(index, script, append([]byte(`<script src="/mockup.js"></script>`), script...), 1))
 }
 
 // events는 화면에 보일 전부를 연결할 때 한 번, 그 뒤로 바뀔 때마다 보낸다.

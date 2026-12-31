@@ -57,4 +57,4 @@ make run      # .env로 서버만 띄운다
 make check    # gofmt, vet, 테스트
 ```
 
-`mockup/index.html`은 서버 없이 화면과 움직임을 보는 목업이다.
+`/mockup`을 열면 실제 화면에 지어낸 배송을 넣어 단계별 움직임을 차례로 보여 준다. 서버의 배송은 건드리지 않는다.
