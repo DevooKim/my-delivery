@@ -129,10 +129,12 @@ func (a *App) coupang(ctx context.Context, d *store.Delivery) {
 	if a.Coupang != nil {
 		var err error
 		boxes, err = a.Coupang(ctx, order)
+		out := errors.Is(err, coupang.ErrLogin)
 		a.mu.Lock()
-		a.loggedOut = errors.Is(err, coupang.ErrLogin)
+		again := out && a.loggedOut
+		a.loggedOut = out
 		a.mu.Unlock()
-		if err != nil {
+		if err != nil && !again {
 			log.Print(err)
 		}
 	}

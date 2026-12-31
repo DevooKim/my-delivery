@@ -49,7 +49,7 @@ function headline(d) {
   if (d.alert) return [d.alert, dots(d.note || d.courier)];
   if (d.stage === 0 && d.carrier) return ['출발 준비 중', dots('송장 확인', d.courier)];
   if (d.stage === 4) return [DOOR.test(place) ? `${place}에 도착` : '도착했어요', dots('배달 완료', clock(at))];
-  const sub = Date.now() - new Date(d.checked) > 3 * 36e5 ? dots('조회가 안 되고 있어요', d.courier) : dots(['상품 준비 중', '집화 완료', '이동 중', '배달 중'][d.stage], place || d.courier);
+  const sub = Date.now() - new Date(d.checked) > 3 * 36e5 ? dots('조회가 안 되고 있어요', d.courier) : dots(['상품 준비 중', '집화 완료', '이동 중', '배달 중'][d.stage], d.stage && place || d.courier);
   if (left < 0) return ['늦어지고 있어요', sub];
   if (!d.carrier) return [promise, sub];
   if (d.stage === 3) return [d.slot ? `오늘 ${d.slot} 도착` : '오늘 도착', sub];
