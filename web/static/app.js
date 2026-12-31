@@ -331,7 +331,7 @@ async function notices() {
   if (!server) return;
   const push = await pushState();
   const html = (server.mail ?? []).filter(m => m.error).map(m => notice(`${m.name} 메일을 확인할 수 없어요`, m.error)).join('')
-    + (server.stuck ?? []).map(shop => notice(`${shop}에 로그인해 주세요`, '로그인이 풀렸거나 접속이 막혔어요.', server.browser && `<a href="${esc(server.browser)}" target="_blank" rel="noopener">열기</a>`)).join('')
+    + (server.stuck ?? []).map(shop => notice(`${shop} 로그인을 확인해 주세요`, '로그인이 풀렸거나, 주문한 계정이 아니거나, 접속이 막혔어요.', server.browser && `<a href="${esc(server.browser)}" target="_blank" rel="noopener">열기</a>`)).join('')
     + (push === 'off' ? notice('배송 상태가 바뀌면 알려드릴게요', pushProblem, '<button data-push>알림 켜기</button>') : push === 'install' ? notice('알림을 받으려면 앱으로 추가해 주세요', '공유 버튼을 누르고 ‘홈 화면에 추가’를 고르세요.') : '');
   if (html === noticeHTML) return;
   noticeHTML = html;

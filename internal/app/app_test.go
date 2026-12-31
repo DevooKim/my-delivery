@@ -662,6 +662,12 @@ func TestAliExpressOrdersInOneBox(t *testing.T) {
 		t.Errorf("로그인이 풀림: %s", w.snapshot())
 	}
 
+	problem = errors.New("연결이 끊김")
+	w.refresh(ctx)
+	if !strings.Contains(string(w.snapshot()), `"stuck":["AliExpress"]`) {
+		t.Error("읽지 못했는데 로그인 안내를 지웠다")
+	}
+
 	problem = nil
 	orders = map[string]aliexpress.Order{
 		"1120000000000001": {Waybill: "990000000001", Eta: "2027-01-06", Ride: "plane"},
@@ -691,7 +697,7 @@ func TestAliExpressOrdersInOneBox(t *testing.T) {
 	if d := w.get("1120000000000003"); d.Number != "990000000001" || d.Item != "조명 외 3개" {
 		t.Errorf("%+v", d)
 	}
-	if w.refresh(ctx); asked != 2 {
+	if w.refresh(ctx); asked != 3 {
 		t.Errorf("알리 화면을 %d번 열었다. 잘 읽은 뒤에는 한 시간에 한 번만 연다", asked)
 	}
 }

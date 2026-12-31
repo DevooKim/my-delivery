@@ -2,7 +2,6 @@ package coupang
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -26,35 +25,57 @@ type fakeChrome struct {
 func newBrowser(t *testing.T) *fakeChrome {
 	b := &fakeChrome{}
 	mux := http.NewServeMux()
-	mux.HandleFunc("PUT /json/new", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /json/version", func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "localhost" {
 			http.Error(w, "Host header is specified and is not an IP address or localhost.", 500)
 			return
 		}
-		b.opened = append(b.opened, r.URL.RawQuery)
-		fmt.Fprintf(w, `{"id":"T%d"}`, len(b.opened))
+		fmt.Fprint(w, `{"Browser":"Chrome","webSocketDebuggerUrl":"ws://localhost/devtools/browser/B"}`)
 	})
-	mux.HandleFunc("GET /json/close/{id}", func(_ http.ResponseWriter, r *http.Request) { b.closed = append(b.closed, r.PathValue("id")) })
-	mux.Handle("/devtools/page/{id}", websocket.Handler(func(ws *websocket.Conn) {
+	mux.Handle("/devtools/browser/B", websocket.Handler(func(ws *websocket.Conn) {
 		for {
 			var in struct {
-				ID     int
-				Params struct{ Expression string }
+				ID                int
+				Method, SessionID string
+				Params            struct {
+					URL, TargetID, Expression string
+					Background                bool
+				}
 			}
 			if websocket.JSON.Receive(ws, &in) != nil {
 				return
 			}
-			if !strings.HasSuffix(in.Params.Expression, `("1000000000001")`) {
-				t.Errorf("식: …%s", in.Params.Expression[max(0, len(in.Params.Expression)-40):])
+			websocket.Message.Send(ws, `{"method":"Target.targetInfoChanged","params":{}}`) // 묻지 않은 소식도 섞여 온다
+			result := "{}"
+			switch in.Method {
+			case "Target.createTarget":
+				if !in.Params.Background {
+					t.Error("사람이 보고 있는 탭을 가린다")
+				}
+				b.opened = append(b.opened, in.Params.URL)
+				result = fmt.Sprintf(`{"targetId":"T%d"}`, len(b.opened))
+			case "Target.attachToTarget":
+				result = fmt.Sprintf(`{"sessionId":"S-%s"}`, in.Params.TargetID)
+			case "Target.closeTarget":
+				b.closed = append(b.closed, in.Params.TargetID)
+			case "Runtime.evaluate":
+				if want := fmt.Sprintf("S-T%d", len(b.opened)); in.SessionID != want || !strings.HasSuffix(in.Params.Expression, `("1000000000001")`) {
+					t.Errorf("%s에서 …%s", in.SessionID, in.Params.Expression[max(0, len(in.Params.Expression)-40):])
+				}
+				answer := b.answers[0]
+				if len(b.answers) > 1 { // 마지막 답은 되풀이한다
+					b.answers = b.answers[1:]
+				}
+				if answer == "멈춤" {
+					continue
+				}
+				if answer == "이동 중" {
+					fmt.Fprintf(ws, `{"id":%d,"error":{"code":-32000,"message":"Execution context was destroyed."}}`, in.ID)
+					continue
+				}
+				result = fmt.Sprintf(`{"result":{"type":"object","value":%s}}`, answer)
 			}
-			answer := b.answers[0]
-			b.answers = b.answers[1:]
-			websocket.Message.Send(ws, `{"method":"Inspector.detached","params":{}}`) // 묻지 않은 소식도 섞여 온다
-			if answer == "이동 중" {
-				fmt.Fprintf(ws, `{"id":%d,"error":{"code":-32000,"message":"Execution context was destroyed."}}`, in.ID)
-				continue
-			}
-			websocket.JSON.Send(ws, map[string]any{"id": in.ID, "result": map[string]any{"result": map[string]any{"type": "object", "value": json.RawMessage(answer)}}})
+			fmt.Fprintf(ws, `{"id":%d,"result":%s}`, in.ID, result)
 		}
 	}))
 	b.Server = httptest.NewServer(mux)
@@ -110,6 +131,15 @@ func TestOrderFailures(t *testing.T) {
 	b.answers = []string{`{"error":"mc.coupang.com 주문 없음"}`}
 	if _, err := c.Order(context.Background(), order); err == nil || !strings.Contains(err.Error(), "주문 없음") {
 		t.Errorf("읽을 수 없는 화면: %v", err)
+	}
+
+	for _, answer := range []string{"null", "멈춤"} { // 화면이 끝내 열리지 않거나, 확인 창이 떠서 답하지 않는다
+		b.answers, b.opened, b.closed = []string{answer}, nil, nil
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		if _, err := (&Client{URL: b.URL}).Order(ctx, order); !errors.Is(err, browser.ErrStuck) || len(b.closed) != 1 {
+			t.Errorf("%s: %v, 닫은 탭 %v", answer, err, b.closed)
+		}
+		cancel()
 	}
 
 	b.Close()

@@ -258,7 +258,7 @@ func (a *App) seen(shop string, err error) {
 	i := slices.Index(a.stuck, shop)
 	if stuck && i < 0 {
 		a.stuck = append(a.stuck, shop)
-	} else if !stuck && i >= 0 {
+	} else if err == nil && i >= 0 { // 다른 오류로는 다시 로그인했는지 알 수 없다
 		a.stuck = slices.Delete(a.stuck, i, i+1)
 	}
 	a.mu.Unlock()
